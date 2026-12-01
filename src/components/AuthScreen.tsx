@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS } from '../theme';
-import { AuthUser, api, getServerUrl, setServerUrl } from '../services/api';
+import { AuthUser, api } from '../services/api';
 
 interface AuthScreenProps {
   onAuthenticated: (token: string, user: AuthUser) => void;
@@ -30,20 +30,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [showServerConfig, setShowServerConfig] = useState(false);
-  const [serverUrlInput, setServerUrlInput] = useState('');
-
-  useEffect(() => {
-    getServerUrl().then(setServerUrlInput);
-  }, []);
 
   const handleSubmit = async () => {
     setError(null);
     setLoading(true);
     try {
-      if (serverUrlInput.trim()) {
-        await setServerUrl(serverUrlInput);
-      }
       const res =
         mode === 'login'
           ? await api.login(email, password)
@@ -53,7 +44,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       setError(
         err instanceof Error
           ? err.message
-          : 'Could not reach Nirvana server. Check Server URL below.'
+          : 'Could not reach Nirvana server.'
       );
     } finally {
       setLoading(false);
@@ -64,15 +55,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setError(null);
     setLoading(true);
     try {
-      if (serverUrlInput.trim()) {
-        await setServerUrl(serverUrlInput);
-      }
       const res = await api.login('demo@nirvana.app', 'nirvana123');
       onAuthenticated(res.token, res.user);
     } catch (err) {
       setError(
         err instanceof Error
-          ? `${err.message} (Check Server URL below or use Offline Mode)`
+          ? `${err.message} (You can also use Offline Mode)`
           : 'Could not connect to server.'
       );
     } finally {
@@ -194,40 +182,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </Pressable>
         </View>
 
-        {/* Server URL & Offline Fallback */}
+        {/* Offline Fallback */}
         <View style={styles.footerCard}>
-          <Pressable
-            onPress={() => setShowServerConfig((v) => !v)}
-            style={styles.serverToggle}
-          >
-            <View style={styles.rowGap6}>
-              <Ionicons name="server-outline" size={14} color={COLORS.textMuted} />
-              <Text style={styles.serverLabel}>Backend Server URL</Text>
-            </View>
-            <Ionicons
-              name={showServerConfig ? 'chevron-up' : 'chevron-down'}
-              size={16}
-              color={COLORS.textMuted}
-            />
-          </Pressable>
-
-          {showServerConfig && (
-            <View style={{ gap: 8, marginTop: 8 }}>
-              <TextInput
-                autoCapitalize="none"
-                placeholder="http://192.168.1.x:4000"
-                placeholderTextColor={COLORS.textDim}
-                value={serverUrlInput}
-                onChangeText={setServerUrlInput}
-                style={styles.input}
-              />
-              <Text style={styles.hintText}>
-                On a phone over `--tunnel`, set this to your PC&apos;s Wi-Fi IP (e.g.
-                http://192.168.x.x:4000) or an ngrok backend URL.
-              </Text>
-            </View>
-          )}
-
           <Pressable onPress={onContinueOffline} style={styles.offlineBtn}>
             <Text style={styles.offlineText}>Continue in Local Offline Mode</Text>
           </Pressable>

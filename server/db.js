@@ -27,6 +27,7 @@ const hobbySchema = new mongoose.Schema(
     dailyGoalMins: { type: Number, default: 25 },
     weeklyGoalMins: { type: Number, default: 150 },
     tagline: { type: String, default: 'Intentional daily practice' },
+    isArchived: { type: Boolean, default: false },
     /** Map of YYYY-MM-DD -> minutes logged */
     activity: { type: Map, of: Number, default: {} },
   },
@@ -38,10 +39,13 @@ const guardedAppSchema = new mongoose.Schema(
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     appKey: { type: String, required: true },
     name: { type: String, required: true },
+    packageName: { type: String, default: '' },
     category: { type: String, required: true },
     shortCode: { type: String, required: true },
     accentColor: { type: String, required: true },
     isGuarded: { type: Boolean, default: true },
+    isArchived: { type: Boolean, default: false },
+    instagramBlockScope: { type: String, enum: ['whole_app', 'reels_only'], default: 'whole_app' },
     dailyCapMins: { type: Number, default: 25 },
     /** Map of YYYY-MM-DD -> minutes consumed */
     usageLogs: { type: Map, of: Number, default: {} },
@@ -56,110 +60,7 @@ export const Hobby = mongoose.model('Hobby', hobbySchema);
 export const GuardedApp = mongoose.model('GuardedApp', guardedAppSchema);
 
 export async function seedUserAccount(userId) {
-  const starterHobbies = [
-    {
-      userId,
-      name: 'Reading',
-      icon: 'book',
-      color: 'emerald',
-      dailyGoalMins: 30,
-      weeklyGoalMins: 180,
-      tagline: 'Deep focus & paper pages',
-      activity: {},
-    },
-    {
-      userId,
-      name: 'Guitar',
-      icon: 'guitar',
-      color: 'amber',
-      dailyGoalMins: 25,
-      weeklyGoalMins: 150,
-      tagline: 'Fingerstyle & chord voicings',
-      activity: {},
-    },
-    {
-      userId,
-      name: 'Calisthenics',
-      icon: 'dumbbell',
-      color: 'sky',
-      dailyGoalMins: 35,
-      weeklyGoalMins: 175,
-      tagline: 'Strength, mobility & breath',
-      activity: {},
-    },
-    {
-      userId,
-      name: 'Creative Coding',
-      icon: 'code',
-      color: 'violet',
-      dailyGoalMins: 45,
-      weeklyGoalMins: 240,
-      tagline: 'Side projects & generative art',
-      activity: {},
-    },
-  ];
-
-  await Hobby.insertMany(starterHobbies);
-
-  const starterApps = [
-    {
-      userId,
-      appKey: 'instagram',
-      name: 'Instagram',
-      category: 'Social Feed',
-      shortCode: 'IG',
-      accentColor: '#E1306C',
-      isGuarded: true,
-      dailyCapMins: 25,
-      usageLogs: {},
-    },
-    {
-      userId,
-      appKey: 'youtube',
-      name: 'YouTube',
-      category: 'Video Stream',
-      shortCode: 'YT',
-      accentColor: '#F59E0B',
-      isGuarded: true,
-      dailyCapMins: 30,
-      usageLogs: {},
-    },
-    {
-      userId,
-      appKey: 'tiktok',
-      name: 'TikTok',
-      category: 'Short Video',
-      shortCode: 'TT',
-      accentColor: '#38BDF8',
-      isGuarded: true,
-      dailyCapMins: 15,
-      usageLogs: {},
-    },
-    {
-      userId,
-      appKey: 'reddit',
-      name: 'Reddit',
-      category: 'Forums',
-      shortCode: 'RD',
-      accentColor: '#FB923C',
-      isGuarded: true,
-      dailyCapMins: 20,
-      usageLogs: {},
-    },
-    {
-      userId,
-      appKey: 'x',
-      name: 'X / Twitter',
-      category: 'Microblog',
-      shortCode: 'X',
-      accentColor: '#94A3B8',
-      isGuarded: false,
-      dailyCapMins: 20,
-      usageLogs: {},
-    },
-  ];
-
-  await GuardedApp.insertMany(starterApps);
+  // New accounts start empty so people can add their own hobbies and apps.
 }
 
 export async function ensureDemoUser() {
@@ -181,5 +82,29 @@ export async function connectDB(mongoUri) {
   }
   await mongoose.connect(mongoUri);
   console.log('Connected to MongoDB');
+  await archiveLegacyStarterData();
   await ensureDemoUser();
+}
+
+async function archiveLegacyStarterData() {
+  const users = await User.find({}, { _id: 1, createdAt: 1 });
+  const starterHobbies = [
+    ['Reading', 'book', 30, 180],
+    ['Guitar', 'guitar', 25, 150],
+    ['Calisthenics', 'dumbbell', 35, 175],
+    ['Creative Coding', 'code', 45, 240],
+  ];
+  for (const user of users) {
+    const seededBefore = new Date(new Date(user.createdAt).getTime() + 120_000);
+    for (const [name, icon, dailyGoalMins, weeklyGoalMins] of starterHobbies) {
+      await Hobby.updateMany(
+        { userId: user._id, name, icon, dailyGoalMins, weeklyGoalMins, createdAt: { $lte: seededBefore }, isArchived: { $ne: true } },
+        { $set: { isArchived: true } }
+      );
+    }
+  }
+  await GuardedApp.updateMany(
+    { appKey: { $in: ['instagram', 'youtube', 'tiktok', 'reddit', 'x'] }, isArchived: { $ne: true } },
+    { $set: { isArchived: true } }
+  );
 }

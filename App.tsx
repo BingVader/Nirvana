@@ -24,11 +24,7 @@ import {
   TabId,
 } from './src/types';
 import { COLORS } from './src/theme';
-import {
-  INITIAL_GUARDED_APPS,
-  INITIAL_HOBBIES,
-  generatePastConsumptionHistory,
-} from './src/data/initialData';
+import { generatePastConsumptionHistory } from './src/data/initialData';
 import { getTodayKey } from './src/utils/dateUtils';
 import {
   AuthUser,
@@ -45,6 +41,7 @@ import { GatekeeperOverlay } from './src/components/GatekeeperOverlay';
 import { FocusTimerModal } from './src/components/FocusTimerModal';
 import { QuickLogModal } from './src/components/QuickLogModal';
 import { AddHobbyModal } from './src/components/AddHobbyModal';
+import { InstalledDeviceApp } from './src/services/installedApps';
 
 const TABS: {
   id: TabId;
@@ -67,8 +64,8 @@ export default function App() {
 
   // App State
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
-  const [hobbies, setHobbies] = useState<Hobby[]>(INITIAL_HOBBIES);
-  const [guardedApps, setGuardedApps] = useState<GuardedApp[]>(INITIAL_GUARDED_APPS);
+  const [hobbies, setHobbies] = useState<Hobby[]>([]);
+  const [guardedApps, setGuardedApps] = useState<GuardedApp[]>([]);
   const [pastConsumption, setPastConsumption] = useState<DailyConsumptionHistory[]>(
     generatePastConsumptionHistory
   );
@@ -392,6 +389,48 @@ export default function App() {
     setToastMessage(`Added ${payload.name} to Studio`);
   };
 
+  const handleAddInstalledApp = async (deviceApp: InstalledDeviceApp) => {
+    if (guardedApps.some((app) => (app.packageName || app.id) === deviceApp.packageName)) return;
+    if (authToken) {
+      try {
+        const created = await api.createGuardedApp(authToken, deviceApp);
+        setGuardedApps((prev) => [created, ...prev]);
+        return;
+      } catch {
+        setToastMessage('Could not sync the selected app. Added locally for this session.');
+      }
+    }
+    const shortCode = deviceApp.name.replace(/[^a-z0-9]/gi, '').slice(0, 2).toUpperCase() || 'AP';
+    setGuardedApps((prev) => [{
+      id: deviceApp.packageName,
+      packageName: deviceApp.packageName,
+      name: deviceApp.name,
+      category: 'Device app',
+      shortCode,
+      accentColor: '#38BDF8',
+      isGuarded: true,
+      dailyCapMins: 25,
+      usedTodayMins: 0,
+      instagramBlockScope: 'whole_app',
+    }, ...prev]);
+  };
+
+  const handleDeleteHobby = async (hobbyId: string, keepData: boolean) => {
+    if (authToken) {
+      try {
+        await api.deleteHobby(authToken, hobbyId, keepData);
+      } catch {
+        setToastMessage('Could not sync hobby removal. Updated this device only.');
+      }
+    }
+    setHobbies((prev) => keepData
+      ? prev.map((hobby) => hobby.id === hobbyId ? { ...hobby, isArchived: true } : hobby)
+      : prev.filter((hobby) => hobby.id !== hobbyId));
+  };
+
+  const activeHobbies = hobbies.filter((hobby) => !hobby.isArchived);
+  const activeApps = guardedApps.filter((app) => !app.isArchived);
+
   if (booting) {
     return (
       <SafeAreaView style={[styles.safeArea, styles.centerLoading]}>
@@ -410,8 +449,8 @@ export default function App() {
           onAuthenticated={handleAuthenticated}
           onContinueOffline={() => {
             setOfflineMode(true);
-            setHobbies(INITIAL_HOBBIES);
-            setGuardedApps(INITIAL_GUARDED_APPS);
+            setHobbies([]);
+            setGuardedApps([]);
           }}
         />
       </SafeAreaView>
@@ -461,8 +500,8 @@ export default function App() {
       >
         {activeTab === 'dashboard' && (
           <DashboardTab
-            hobbies={hobbies}
-            guardedApps={guardedApps}
+            hobbies={activeHobbies}
+            guardedApps={activeApps}
             accessMode={accessMode}
             acquiredBankMins={acquiredBankMins}
             conversionRatio={conversionRatio}
@@ -477,10 +516,11 @@ export default function App() {
 
         {activeTab === 'studio' && (
           <StudioTab
-            hobbies={hobbies}
+            hobbies={activeHobbies}
             onStartTimer={handleStartFocusTimer}
             onQuickLog={(id) => setQuickLogHobbyId(id)}
             onOpenAddHobby={() => setIsAddHobbyOpen(true)}
+            onDeleteHobby={handleDeleteHobby}
           />
         )}
 
@@ -502,7 +542,7 @@ export default function App() {
               setBreathDurationSecs(secs);
               syncSettings({ breathDurationSecs: secs });
             }}
-            guardedApps={guardedApps}
+            guardedApps={activeApps}
             onToggleAppGuard={(appId) => {
               setGuardedApps((prev) =>
                 prev.map((a) => {
@@ -524,6 +564,11 @@ export default function App() {
               }
             }}
             onSimulateLaunch={handleSimulateLaunch}
+            onAddInstalledApp={handleAddInstalledApp}
+            onUpdateInstagramScope={(appId, scope) => {
+              setGuardedApps((prev) => prev.map((app) => app.id === appId ? { ...app, instagramBlockScope: scope } : app));
+              if (authToken) api.updateGuardedApp(authToken, appId, { instagramBlockScope: scope }).catch(() => {});
+            }}
           />
         )}
 
@@ -575,7 +620,7 @@ export default function App() {
           gatekeeperOverlay ? getAvailableMinsForApp(gatekeeperOverlay.appId) : 0
         }
         conversionRatio={conversionRatio}
-        hobbies={hobbies}
+        hobbies={activeHobbies}
         activeMiniSession={activeMiniSession}
         onCancelToNirvana={() => {
           setActiveMiniSession(null);

@@ -143,6 +143,13 @@ export const api = {
     );
   },
 
+  async deleteHobby(token: string, hobbyId: string, keepData: boolean): Promise<void> {
+    await request(`/api/hobbies/${encodeURIComponent(hobbyId)}`, {
+      method: 'DELETE',
+      body: JSON.stringify({ keepData }),
+    }, token);
+  },
+
   async logHobby(
     token: string,
     hobbyId: string,
@@ -168,7 +175,7 @@ export const api = {
   async updateGuardedApp(
     token: string,
     appKey: string,
-    payload: { isGuarded?: boolean; dailyCapMins?: number }
+    payload: { isGuarded?: boolean; dailyCapMins?: number; instagramBlockScope?: 'whole_app' | 'reels_only' }
   ): Promise<void> {
     await request(
       `/api/apps/${encodeURIComponent(appKey)}`,
@@ -178,6 +185,13 @@ export const api = {
       },
       token
     );
+  },
+
+  async createGuardedApp(
+    token: string,
+    payload: { name: string; packageName: string }
+  ): Promise<GuardedApp> {
+    return request('/api/apps', { method: 'POST', body: JSON.stringify(payload) }, token);
   },
 
   async consumeGuardedApp(

@@ -20,6 +20,7 @@ export interface Hobby {
   dailyGoalMins: number;
   weeklyGoalMins: number;
   tagline: string;
+  isArchived?: boolean;
   /** Map of YYYY-MM-DD -> minutes logged */
   activity: Record<string, number>;
 }
@@ -27,6 +28,9 @@ export interface Hobby {
 export interface GuardedApp {
   id: string;
   name: string;
+  packageName?: string;
+  instagramBlockScope?: 'whole_app' | 'reels_only';
+  isArchived?: boolean;
   category: string;
   shortCode: string;
   accentColor: string;

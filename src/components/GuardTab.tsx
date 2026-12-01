@@ -1,9 +1,10 @@
-import React from 'react';
-import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AccessMode, GuardedApp } from '../types';
 import { COLORS } from '../theme';
 import { RangeControl } from './RangeControl';
+import { getInstalledDeviceApps, InstalledDeviceApp } from '../services/installedApps';
 
 interface GuardTabProps {
   accessMode: AccessMode;
@@ -17,10 +18,11 @@ interface GuardTabProps {
   onToggleAppGuard: (appId: string) => void;
   onUpdateAppCap: (appId: string, newCap: number) => void;
   onSimulateLaunch: (appId: string) => void;
+  onAddInstalledApp: (app: InstalledDeviceApp) => Promise<void>;
+  onUpdateInstagramScope: (appId: string, scope: 'whole_app' | 'reels_only') => void;
 }
 
 const BREATH_PILLS = [3, 5, 10, 15, 30];
-const RATIO_OPTIONS = [1, 2, 3, 4];
 
 export const GuardTab: React.FC<GuardTabProps> = ({
   accessMode,
@@ -34,7 +36,31 @@ export const GuardTab: React.FC<GuardTabProps> = ({
   onToggleAppGuard,
   onUpdateAppCap,
   onSimulateLaunch,
+  onAddInstalledApp,
+  onUpdateInstagramScope,
 }) => {
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [deviceApps, setDeviceApps] = useState<InstalledDeviceApp[]>([]);
+  const [pickerLoading, setPickerLoading] = useState(false);
+  const [pickerError, setPickerError] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const openPicker = async () => {
+    setPickerOpen(true);
+    setPickerLoading(true);
+    setPickerError(null);
+    try {
+      setDeviceApps(await getInstalledDeviceApps());
+    } catch (error) {
+      setPickerError(error instanceof Error ? error.message : 'Could not read installed apps.');
+    } finally {
+      setPickerLoading(false);
+    }
+  };
+  const selectedPackages = new Set(guardedApps.map((app) => app.packageName || app.id));
+  const matchingApps = deviceApps.filter((app) =>
+    `${app.name} ${app.packageName}`.toLowerCase().includes(search.toLowerCase()) &&
+    !selectedPackages.has(app.packageName)
+  );
   return (
     <View style={styles.container}>
       <View>
@@ -103,27 +129,19 @@ export const GuardTab: React.FC<GuardTabProps> = ({
               <Text style={styles.metaText}>
                 Conversion ({conversionRatio}m hobby = 1m app)
               </Text>
-              <View style={styles.ratioPills}>
-                {RATIO_OPTIONS.map((r) => (
-                  <Pressable
-                    key={r}
-                    onPress={() => onChangeConversionRatio(r)}
-                    style={[
-                      styles.ratioPill,
-                      conversionRatio === r && styles.ratioPillActive,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.ratioPillText,
-                        conversionRatio === r && { color: '#020617' },
-                      ]}
-                    >
-                      {r}:1
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
+              <TextInput
+                accessibilityLabel="Hobby minutes per app minute"
+                keyboardType="number-pad"
+                value={String(conversionRatio)}
+                onChangeText={(value) => {
+                  const parsed = Number.parseInt(value, 10);
+                  if (Number.isFinite(parsed) && parsed > 0 && parsed <= 600) {
+                    onChangeConversionRatio(parsed);
+                  }
+                }}
+                style={styles.ratioInput}
+              />
+              <Text style={styles.metaText}>: 1</Text>
             </View>
           </View>
         )}
@@ -177,6 +195,43 @@ export const GuardTab: React.FC<GuardTabProps> = ({
         <Text style={styles.listTitle}>Guarded Apps</Text>
         <Text style={styles.metaText}>Tap Simulate to test intercept</Text>
       </View>
+
+      <Pressable onPress={openPicker} style={styles.addDeviceAppButton}>
+        <Ionicons name="phone-portrait-outline" size={16} color={COLORS.emeraldLight} />
+        <Text style={styles.addDeviceAppText}>Choose apps from this device</Text>
+        <Ionicons name="add-circle-outline" size={18} color={COLORS.emeraldLight} />
+      </Pressable>
+
+      <Modal visible={pickerOpen} animationType="slide" transparent onRequestClose={() => setPickerOpen(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.pickerCard}>
+            <View style={styles.rowBetween}>
+              <Text style={styles.sectionLabel}>Installed apps</Text>
+              <Pressable onPress={() => setPickerOpen(false)} accessibilityLabel="Close app picker">
+                <Ionicons name="close" size={22} color={COLORS.textMuted} />
+              </Pressable>
+            </View>
+            <TextInput placeholder="Search apps" placeholderTextColor={COLORS.textDim} value={search} onChangeText={setSearch} style={styles.searchInput} />
+            {pickerLoading ? <ActivityIndicator color={COLORS.emeraldLight} /> : null}
+            {pickerError ? <Text style={styles.pickerError}>{pickerError}</Text> : null}
+            {!pickerLoading && !pickerError && matchingApps.length === 0 ? <Text style={styles.metaText}>No more matching apps found.</Text> : null}
+            <ScrollView style={styles.appPickerList} keyboardShouldPersistTaps="handled">
+              {matchingApps.map((app) => (
+                <Pressable key={app.packageName} style={styles.deviceAppRow} onPress={async () => {
+                  await onAddInstalledApp(app);
+                  setDeviceApps((prev) => prev.filter((candidate) => candidate.packageName !== app.packageName));
+                }}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.appName}>{app.name}</Text>
+                    <Text style={styles.metaText}>{app.packageName}</Text>
+                  </View>
+                  <Ionicons name="add-circle" size={22} color={COLORS.emeraldLight} />
+                </Pressable>
+              ))}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
 
       {guardedApps.map((app) => {
         const remainingCap = Math.max(0, app.dailyCapMins - app.usedTodayMins);
@@ -249,6 +304,23 @@ export const GuardTab: React.FC<GuardTabProps> = ({
                   value={app.dailyCapMins}
                   onChange={(val) => onUpdateAppCap(app.id, val)}
                 />
+              </View>
+            )}
+
+            {(app.id === 'instagram' || app.packageName === 'com.instagram.android') && (
+              <View style={styles.instagramScopeBox}>
+                <Text style={styles.metaText}>Instagram restriction scope</Text>
+                <View style={styles.scopeRow}>
+                  {(['reels_only', 'whole_app'] as const).map((scope) => {
+                    const selected = (app.instagramBlockScope || 'whole_app') === scope;
+                    return (
+                      <Pressable key={scope} onPress={() => onUpdateInstagramScope(app.id, scope)} style={[styles.scopeButton, selected && styles.scopeButtonActive]}>
+                        <Text style={[styles.scopeButtonText, selected && styles.scopeButtonTextActive]}>{scope === 'reels_only' ? 'Reels only' : 'Whole app'}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <Text style={styles.scopeNote}>Scope selection is saved as a preference. Blocking content inside Instagram needs additional OS-level integration.</Text>
               </View>
             )}
 
@@ -335,15 +407,22 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: '#1E293B',
   },
-  ratioPills: { flexDirection: 'row', gap: 4 },
-  ratioPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-    backgroundColor: '#1E293B',
-  },
-  ratioPillActive: { backgroundColor: COLORS.amber },
-  ratioPillText: { fontSize: 11, fontWeight: '700', color: '#CBD5E1' },
+  ratioInput: { minWidth: 48, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: '#1E293B', color: COLORS.text, textAlign: 'center', fontWeight: '700' },
+  addDeviceAppButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 13, borderRadius: 12, backgroundColor: COLORS.emeraldBg, borderWidth: 1, borderColor: COLORS.emeraldBorder },
+  addDeviceAppText: { flex: 1, marginLeft: 8, color: COLORS.emeraldLight, fontWeight: '700', fontSize: 13 },
+  modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(2,6,23,0.78)' },
+  pickerCard: { maxHeight: '82%', minHeight: '55%', padding: 18, gap: 12, borderTopLeftRadius: 22, borderTopRightRadius: 22, backgroundColor: COLORS.card, borderWidth: 1, borderColor: COLORS.cardBorder },
+  searchInput: { padding: 11, borderRadius: 10, backgroundColor: COLORS.bg, color: COLORS.text, borderWidth: 1, borderColor: COLORS.cardBorder },
+  pickerError: { color: COLORS.amberLight, fontSize: 12, lineHeight: 18 },
+  appPickerList: { flexGrow: 0 },
+  deviceAppRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: COLORS.cardBorder },
+  instagramScopeBox: { padding: 10, gap: 8, borderRadius: 10, backgroundColor: 'rgba(15,23,42,0.75)' },
+  scopeRow: { flexDirection: 'row', gap: 8 },
+  scopeButton: { flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: 8, backgroundColor: '#1E293B' },
+  scopeButtonActive: { backgroundColor: COLORS.amber },
+  scopeButtonText: { fontSize: 12, fontWeight: '700', color: COLORS.textMuted },
+  scopeButtonTextActive: { color: '#020617' },
+  scopeNote: { color: COLORS.textDim, fontSize: 10, lineHeight: 14 },
   breathBadge: {
     backgroundColor: COLORS.emeraldBg,
     borderWidth: 1,

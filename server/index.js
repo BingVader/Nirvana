@@ -52,9 +52,12 @@ function requireAuth(req, res, next) {
   }
 }
 
-app.get('/api/health', (_req, res) => {
+const healthResponse = (_req, res) => {
   res.json({ ok: true, service: 'nirvana-backend', database: 'mongodb' });
-});
+};
+
+app.get('/health', healthResponse);
+app.get('/api/health', healthResponse);
 
 app.post('/api/auth/signup', async (req, res) => {
   try {
@@ -131,6 +134,7 @@ app.get('/api/state', requireAuth, async (req, res) => {
       dailyGoalMins: h.dailyGoalMins,
       weeklyGoalMins: h.weeklyGoalMins,
       tagline: h.tagline,
+      isArchived: h.isArchived || false,
       activity: Object.fromEntries(h.activity || new Map()),
     }));
 
@@ -151,10 +155,13 @@ app.get('/api/state', requireAuth, async (req, res) => {
       return {
         id: a.appKey,
         name: a.name,
+        packageName: a.packageName || '',
         category: a.category,
         shortCode: a.shortCode,
         accentColor: a.accentColor,
         isGuarded: a.isGuarded,
+        isArchived: a.isArchived || false,
+        instagramBlockScope: a.instagramBlockScope || 'whole_app',
         dailyCapMins: a.dailyCapMins,
         usedTodayMins: usedToday,
       };
@@ -246,6 +253,21 @@ app.post('/api/hobbies', requireAuth, async (req, res) => {
   }
 });
 
+app.delete('/api/hobbies/:id', requireAuth, async (req, res) => {
+  try {
+    const keepData = req.body?.keepData === true;
+    const query = { _id: req.params.id, userId: req.userId };
+    const hobby = keepData
+      ? await Hobby.findOneAndUpdate(query, { isArchived: true }, { new: true })
+      : await Hobby.findOneAndDelete(query);
+    if (!hobby) return res.status(404).json({ error: 'Hobby not found.' });
+    res.json({ ok: true, keptData: keepData });
+  } catch (err) {
+    console.error('Delete hobby error:', err);
+    res.status(500).json({ error: 'Failed to remove hobby.' });
+  }
+});
+
 app.post('/api/hobbies/:id/log', requireAuth, async (req, res) => {
   try {
     const hobbyId = req.params.id;
@@ -287,10 +309,13 @@ app.post('/api/hobbies/:id/log', requireAuth, async (req, res) => {
 app.patch('/api/apps/:appKey', requireAuth, async (req, res) => {
   try {
     const appKey = req.params.appKey;
-    const { isGuarded, dailyCapMins } = req.body || {};
+    const { isGuarded, dailyCapMins, instagramBlockScope } = req.body || {};
     const update = {};
     if (typeof isGuarded === 'boolean') update.isGuarded = isGuarded;
     if (typeof dailyCapMins === 'number') update.dailyCapMins = dailyCapMins;
+    if (instagramBlockScope === 'whole_app' || instagramBlockScope === 'reels_only') {
+      update.instagramBlockScope = instagramBlockScope;
+    }
 
     const updated = await GuardedApp.findOneAndUpdate(
       { userId: req.userId, appKey },
@@ -305,10 +330,29 @@ app.patch('/api/apps/:appKey', requireAuth, async (req, res) => {
       appKey: updated.appKey,
       isGuarded: updated.isGuarded,
       dailyCapMins: updated.dailyCapMins,
+      instagramBlockScope: updated.instagramBlockScope,
     });
   } catch (err) {
     console.error('Update app error:', err);
     res.status(500).json({ error: 'Failed to update app settings.' });
+  }
+});
+
+app.post('/api/apps', requireAuth, async (req, res) => {
+  try {
+    const name = String(req.body?.name || '').trim();
+    const packageName = String(req.body?.packageName || '').trim();
+    if (!name || !packageName) return res.status(400).json({ error: 'App name and package are required.' });
+    const shortCode = name.replace(/[^a-z0-9]/gi, '').slice(0, 2).toUpperCase() || 'AP';
+    const appDoc = await GuardedApp.findOneAndUpdate(
+      { userId: req.userId, appKey: packageName },
+      { $setOnInsert: { userId: req.userId, appKey: packageName, packageName, name, category: 'Device app', shortCode, accentColor: '#38BDF8', isGuarded: true, dailyCapMins: 25, usageLogs: {} } },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    );
+    res.status(201).json({ id: appDoc.appKey, name: appDoc.name, packageName: appDoc.packageName, category: appDoc.category, shortCode: appDoc.shortCode, accentColor: appDoc.accentColor, isGuarded: appDoc.isGuarded, instagramBlockScope: appDoc.instagramBlockScope, dailyCapMins: appDoc.dailyCapMins, usedTodayMins: 0 });
+  } catch (err) {
+    console.error('Add app error:', err);
+    res.status(500).json({ error: 'Failed to add app.' });
   }
 });
 

@@ -13,6 +13,7 @@ import {
   getTotalMinutes,
 } from '../utils/dateUtils';
 import { HobbyIcon } from './HobbyIcon';
+import { HobbyMilestoneProgress } from './HobbyMilestoneProgress';
 
 interface BalanceTabProps {
   hobbies: Hobby[];
@@ -59,22 +60,13 @@ export const BalanceTab: React.FC<BalanceTabProps> = ({
   const weeklyEarnedEquivalent = Math.floor(weeklyCreationTotal / conversionRatio);
 
   const rankedHobbies = [...hobbies]
+    .filter((hobby) => !hobby.isArchived)
     .map((h) => ({
       hobby: h,
       streak: calculateStreak(h.activity),
       totalMins: getTotalMinutes(h.activity),
     }))
     .sort((a, b) => b.streak - a.streak || b.totalMins - a.totalMins);
-
-  const topHobby = rankedHobbies[0];
-  const bestStreak = topHobby?.streak ?? 0;
-
-  const milestones = [
-    { label: '3-Day Spark', target: 3, unlocked: bestStreak >= 3 },
-    { label: '7-Day Rhythm', target: 7, unlocked: bestStreak >= 7 },
-    { label: '14-Day Flow', target: 14, unlocked: bestStreak >= 14 },
-    { label: '30-Day Mastery', target: 30, unlocked: bestStreak >= 30 },
-  ];
 
   return (
     <View style={styles.container}>
@@ -196,60 +188,28 @@ export const BalanceTab: React.FC<BalanceTabProps> = ({
           <Text style={styles.sectionTitle}>Consistency &amp; Milestones</Text>
         </View>
 
-        {topHobby && (
-          <View style={styles.topHobbyBox}>
-            <View style={styles.rowGap10}>
-              <View style={styles.topIconBox}>
-                <HobbyIcon icon={topHobby.hobby.icon} size={18} color={COLORS.emeraldLight} />
+        {rankedHobbies.length === 0 ? (
+          <Text style={styles.metaText}>Add a hobby to start tracking its consistency and milestones.</Text>
+        ) : rankedHobbies.map(({ hobby, streak, totalMins }) => (
+          <View key={hobby.id} style={styles.hobbyMilestoneCard}>
+            <View style={styles.rowBetween}>
+              <View style={styles.rowGap10}>
+                <View style={styles.topIconBox}>
+                  <HobbyIcon icon={hobby.icon} size={18} color={COLORS.emeraldLight} />
+                </View>
+                <View>
+                  <Text style={styles.topName}>{hobby.name}</Text>
+                  <Text style={styles.metaText}>{formatMinutesToHours(totalMins)} logged</Text>
+                </View>
               </View>
-              <View>
-                <Text style={styles.topEyebrow}>Most Consistent</Text>
-                <Text style={styles.topName}>{topHobby.hobby.name}</Text>
-              </View>
-            </View>
-
-            <View style={{ alignItems: 'flex-end' }}>
               <View style={styles.rowGap4}>
                 <Ionicons name="flame" size={14} color={COLORS.amberLight} />
-                <Text style={styles.topStreak}>{topHobby.streak}d</Text>
+                <Text style={styles.topStreak}>{streak}-day streak</Text>
               </View>
-              <Text style={styles.metaText}>
-                {formatMinutesToHours(topHobby.totalMins)} total
-              </Text>
             </View>
+            <HobbyMilestoneProgress streak={streak} />
           </View>
-        )}
-
-        <View style={styles.milestonesGrid}>
-          {milestones.map((m) => (
-            <View
-              key={m.label}
-              style={[
-                styles.milestoneCard,
-                m.unlocked ? styles.milestoneUnlocked : styles.milestoneLocked,
-              ]}
-            >
-              <Ionicons
-                name="ribbon-outline"
-                size={16}
-                color={m.unlocked ? COLORS.emeraldLight : COLORS.textDim}
-              />
-              <View>
-                <Text
-                  style={[
-                    styles.milestoneTitle,
-                    { color: m.unlocked ? '#A7F3D0' : COLORS.textDim },
-                  ]}
-                >
-                  {m.label}
-                </Text>
-                <Text style={styles.milestoneSub}>
-                  {m.unlocked ? 'Unlocked' : `${m.target}-day streak`}
-                </Text>
-              </View>
-            </View>
-          ))}
-        </View>
+        ))}
       </View>
     </View>
   );
@@ -318,6 +278,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+  hobbyMilestoneCard: { gap: 10, padding: 12, borderRadius: 12, backgroundColor: 'rgba(15,23,42,0.85)', borderWidth: 1, borderColor: COLORS.cardBorder },
   topIconBox: {
     width: 36,
     height: 36,

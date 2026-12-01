@@ -83,6 +83,12 @@ export function calculateStreak(activity: Record<string, number>): number {
   return streak;
 }
 
+export const STREAK_MILESTONES = [1, 7, 14, 30, 60, 90, 180, 365] as const;
+
+export function getNextStreakMilestone(streak: number): number | null {
+  return STREAK_MILESTONES.find((milestone) => milestone > streak) ?? null;
+}
+
 export function getTotalMinutes(activity: Record<string, number>): number {
   return Object.values(activity).reduce((sum, v) => sum + v, 0);
 }

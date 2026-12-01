@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Hobby } from '../types';
 import { COLORS, getHobbyTheme } from '../theme';
@@ -11,12 +11,14 @@ import {
 } from '../utils/dateUtils';
 import { ContributionHeatmap } from './ContributionHeatmap';
 import { HobbyIcon } from './HobbyIcon';
+import { HobbyMilestoneProgress } from './HobbyMilestoneProgress';
 
 interface StudioTabProps {
   hobbies: Hobby[];
   onStartTimer: (hobbyId: string) => void;
   onQuickLog: (hobbyId: string) => void;
   onOpenAddHobby: () => void;
+  onDeleteHobby: (hobbyId: string, keepData: boolean) => void;
 }
 
 export const StudioTab: React.FC<StudioTabProps> = ({
@@ -24,8 +26,28 @@ export const StudioTab: React.FC<StudioTabProps> = ({
   onStartTimer,
   onQuickLog,
   onOpenAddHobby,
+  onDeleteHobby,
 }) => {
   const todayKey = getTodayKey();
+  const confirmDelete = (hobby: Hobby) => {
+    const hasActivity = Object.values(hobby.activity).some((minutes) => minutes > 0);
+    if (hasActivity) {
+      Alert.alert(
+        `Remove ${hobby.name}?`,
+        'This hobby has logged activity. Keep its history in your account, or remove the hobby and all its logged data?',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Keep logged data', onPress: () => onDeleteHobby(hobby.id, true) },
+          { text: 'Delete everything', style: 'destructive', onPress: () => onDeleteHobby(hobby.id, false) },
+        ]
+      );
+      return;
+    }
+    Alert.alert(`Remove ${hobby.name}?`, 'This hobby has no logged activity.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Remove hobby', style: 'destructive', onPress: () => onDeleteHobby(hobby.id, false) },
+    ]);
+  };
 
   return (
     <View style={styles.container}>
@@ -40,7 +62,7 @@ export const StudioTab: React.FC<StudioTabProps> = ({
         </Pressable>
       </View>
 
-      {hobbies.map((hobby) => {
+      {hobbies.filter((hobby) => !hobby.isArchived).map((hobby) => {
         const todayMins = hobby.activity[todayKey] ?? 0;
         const streak = calculateStreak(hobby.activity);
         const totalMins = getTotalMinutes(hobby.activity);
@@ -66,6 +88,9 @@ export const StudioTab: React.FC<StudioTabProps> = ({
               </View>
 
               <View style={styles.cardRight}>
+                <Pressable onPress={() => confirmDelete(hobby)} style={styles.deleteBtn} accessibilityLabel={`Remove ${hobby.name}`}>
+                  <Ionicons name="trash-outline" size={16} color={COLORS.textMuted} />
+                </Pressable>
                 <View style={styles.streakBadge}>
                   <Ionicons name="flame" size={13} color={COLORS.amberLight} />
                   <Text style={styles.streakText}>{streak}d</Text>
@@ -99,6 +124,10 @@ export const StudioTab: React.FC<StudioTabProps> = ({
                 label="14-Week Consistency"
                 colorKey={hobby.color}
               />
+            </View>
+
+            <View style={styles.milestonesWrap}>
+              <HobbyMilestoneProgress streak={streak} />
             </View>
 
             <View style={styles.actionsRow}>
@@ -203,6 +232,7 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     gap: 4,
   },
+  deleteBtn: { padding: 5, marginBottom: 4 },
   streakBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -271,6 +301,7 @@ const styles = StyleSheet.create({
     borderColor: '#1E293B',
     padding: 10,
   },
+  milestonesWrap: { borderRadius: 12, backgroundColor: 'rgba(15, 23, 42, 0.78)', borderWidth: 1, borderColor: '#1E293B', padding: 10 },
   actionsRow: {
     flexDirection: 'row',
     gap: 10,
