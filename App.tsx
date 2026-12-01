@@ -1,0 +1,733 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Platform,
+  Pressable,
+  SafeAreaView,
+  ScrollView,
+  StatusBar as RNStatusBar,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { Ionicons } from '@expo/vector-icons';
+import {
+  AccessMode,
+  ActiveMiniSession,
+  DailyConsumptionHistory,
+  FocusTimerState,
+  GatekeeperOverlayState,
+  GuardedApp,
+  Hobby,
+  HobbyIconKey,
+  TabId,
+} from './src/types';
+import { COLORS } from './src/theme';
+import {
+  INITIAL_GUARDED_APPS,
+  INITIAL_HOBBIES,
+  generatePastConsumptionHistory,
+} from './src/data/initialData';
+import { getTodayKey } from './src/utils/dateUtils';
+import {
+  AuthUser,
+  api,
+  getStoredToken,
+  setStoredToken,
+} from './src/services/api';
+import { AuthScreen } from './src/components/AuthScreen';
+import { DashboardTab } from './src/components/DashboardTab';
+import { StudioTab } from './src/components/StudioTab';
+import { GuardTab } from './src/components/GuardTab';
+import { BalanceTab } from './src/components/BalanceTab';
+import { GatekeeperOverlay } from './src/components/GatekeeperOverlay';
+import { FocusTimerModal } from './src/components/FocusTimerModal';
+import { QuickLogModal } from './src/components/QuickLogModal';
+import { AddHobbyModal } from './src/components/AddHobbyModal';
+
+const TABS: {
+  id: TabId;
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  activeIcon: keyof typeof Ionicons.glyphMap;
+}[] = [
+  { id: 'dashboard', label: 'Nirvana', icon: 'home-outline', activeIcon: 'home' },
+  { id: 'studio', label: 'Studio', icon: 'compass-outline', activeIcon: 'compass' },
+  { id: 'guard', label: 'Guard', icon: 'shield-outline', activeIcon: 'shield' },
+  { id: 'balance', label: 'Balance', icon: 'bar-chart-outline', activeIcon: 'bar-chart' },
+];
+
+export default function App() {
+  // Auth State
+  const [booting, setBooting] = useState(true);
+  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [offlineMode, setOfflineMode] = useState(false);
+
+  // App State
+  const [activeTab, setActiveTab] = useState<TabId>('dashboard');
+  const [hobbies, setHobbies] = useState<Hobby[]>(INITIAL_HOBBIES);
+  const [guardedApps, setGuardedApps] = useState<GuardedApp[]>(INITIAL_GUARDED_APPS);
+  const [pastConsumption, setPastConsumption] = useState<DailyConsumptionHistory[]>(
+    generatePastConsumptionHistory
+  );
+
+  // Gatekeeper Settings
+  const [accessMode, setAccessMode] = useState<AccessMode>('daily_cap');
+  const [acquiredBankMins, setAcquiredBankMins] = useState<number>(0);
+  const [conversionRatio, setConversionRatio] = useState<number>(2);
+  const [breathDurationSecs, setBreathDurationSecs] = useState<number>(5);
+
+  // Interactive Overlays & Modals
+  const [gatekeeperOverlay, setGatekeeperOverlay] = useState<GatekeeperOverlayState>(null);
+  const [activeMiniSession, setActiveMiniSession] = useState<ActiveMiniSession | null>(null);
+  const [focusTimer, setFocusTimer] = useState<FocusTimerState | null>(null);
+  const [quickLogHobbyId, setQuickLogHobbyId] = useState<string | null>(null);
+  const [isAddHobbyOpen, setIsAddHobbyOpen] = useState<boolean>(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const todayKey = getTodayKey();
+
+  const applyBackendState = (data: Awaited<ReturnType<typeof api.fetchState>>) => {
+    setAuthUser(data.user);
+    setAccessMode(data.settings.accessMode);
+    setAcquiredBankMins(data.settings.acquiredBankMins);
+    setConversionRatio(data.settings.conversionRatio);
+    setBreathDurationSecs(data.settings.breathDurationSecs);
+    setHobbies(data.hobbies);
+    setGuardedApps(data.guardedApps);
+    setPastConsumption(data.pastConsumption);
+  };
+
+  // Boot check for saved JWT
+  useEffect(() => {
+    let mounted = true;
+    (async () => {
+      try {
+        const saved = await getStoredToken();
+        if (saved) {
+          const state = await api.fetchState(saved);
+          if (mounted) {
+            setAuthToken(saved);
+            applyBackendState(state);
+          }
+        }
+      } catch {
+        await setStoredToken(null);
+      } finally {
+        if (mounted) setBooting(false);
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!toastMessage) return;
+    const t = setTimeout(() => setToastMessage(null), 3200);
+    return () => clearTimeout(t);
+  }, [toastMessage]);
+
+  const handleAuthenticated = async (token: string, user: AuthUser) => {
+    await setStoredToken(token);
+    setAuthToken(token);
+    setAuthUser(user);
+    setOfflineMode(false);
+    try {
+      const state = await api.fetchState(token);
+      applyBackendState(state);
+    } catch {
+      setToastMessage('Signed in (sync pending)');
+    }
+  };
+
+  const handleLogout = async () => {
+    await setStoredToken(null);
+    setAuthToken(null);
+    setAuthUser(null);
+    setOfflineMode(false);
+    setGatekeeperOverlay(null);
+    setActiveMiniSession(null);
+    setFocusTimer(null);
+  };
+
+  const aggregatedActivity = useMemo(() => {
+    const agg: Record<string, number> = {};
+    for (const hobby of hobbies) {
+      for (const [dateKey, mins] of Object.entries(hobby.activity)) {
+        agg[dateKey] = (agg[dateKey] ?? 0) + mins;
+      }
+    }
+    return agg;
+  }, [hobbies]);
+
+  const todayCreationMins = useMemo(
+    () => hobbies.reduce((sum, h) => sum + (h.activity[todayKey] ?? 0), 0),
+    [hobbies, todayKey]
+  );
+
+  const todayConsumptionMins = useMemo(
+    () => guardedApps.reduce((sum, a) => sum + a.usedTodayMins, 0),
+    [guardedApps]
+  );
+
+  const getAvailableMinsForApp = (appId: string): number => {
+    const app = guardedApps.find((a) => a.id === appId);
+    if (!app) return 0;
+    if (accessMode === 'earned_access') {
+      return acquiredBankMins;
+    }
+    return Math.max(0, app.dailyCapMins - app.usedTodayMins);
+  };
+
+  const logHobbyMinutes = (hobbyId: string, minutes: number) => {
+    if (minutes <= 0) return;
+    const hobby = hobbies.find((h) => h.id === hobbyId);
+
+    setHobbies((prev) =>
+      prev.map((h) => {
+        if (h.id !== hobbyId) return h;
+        const currentToday = h.activity[todayKey] ?? 0;
+        return {
+          ...h,
+          activity: {
+            ...h.activity,
+            [todayKey]: currentToday + minutes,
+          },
+        };
+      })
+    );
+
+    const earned = Math.floor(minutes / conversionRatio);
+    setAcquiredBankMins((prev) => prev + earned);
+
+    if (hobby) {
+      setToastMessage(
+        earned > 0
+          ? `Logged ${minutes}m ${hobby.name} • +${earned}m Time Bank`
+          : `Logged ${minutes}m ${hobby.name}`
+      );
+    }
+
+    if (authToken) {
+      api.logHobby(authToken, hobbyId, todayKey, minutes).catch(() => {
+        setToastMessage('Saved locally (server unreachable)');
+      });
+    }
+  };
+
+  const syncSettings = (
+    partial: Partial<{
+      accessMode: AccessMode;
+      acquiredBankMins: number;
+      conversionRatio: number;
+      breathDurationSecs: number;
+    }>
+  ) => {
+    if (authToken) {
+      api.updateSettings(authToken, partial).catch(() => {});
+    }
+  };
+
+  // Breathing countdown
+  useEffect(() => {
+    if (gatekeeperOverlay?.stage !== 'breathing') return;
+    if (gatekeeperOverlay.secondsLeft <= 0) {
+      const available = getAvailableMinsForApp(gatekeeperOverlay.appId);
+      setGatekeeperOverlay({
+        stage: available > 0 ? 'decision' : 'lockout',
+        appId: gatekeeperOverlay.appId,
+      });
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      setGatekeeperOverlay((prev) =>
+        prev && prev.stage === 'breathing'
+          ? { ...prev, secondsLeft: prev.secondsLeft - 1 }
+          : prev
+      );
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [gatekeeperOverlay, accessMode, acquiredBankMins, guardedApps]);
+
+  // Active mini-session countdown
+  useEffect(() => {
+    if (!activeMiniSession) return;
+    if (activeMiniSession.remainingSeconds <= 0) {
+      const finishedAppId = activeMiniSession.appId;
+      const spent = activeMiniSession.durationMins;
+      setActiveMiniSession(null);
+      setGatekeeperOverlay({
+        stage: 'expired',
+        appId: finishedAppId,
+        minutesSpent: spent,
+      });
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      setActiveMiniSession((prev) =>
+        prev ? { ...prev, remainingSeconds: prev.remainingSeconds - 1 } : null
+      );
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [activeMiniSession]);
+
+  // Focus timer tick
+  useEffect(() => {
+    if (!focusTimer || !focusTimer.isRunning) return;
+    const timer = setInterval(() => {
+      setFocusTimer((prev) =>
+        prev && prev.isRunning ? { ...prev, elapsedSeconds: prev.elapsedSeconds + 1 } : prev
+      );
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [focusTimer?.isRunning]);
+
+  const handleSimulateLaunch = (appId: string) => {
+    const app = guardedApps.find((a) => a.id === appId);
+    if (!app) return;
+    if (!app.isGuarded) {
+      setToastMessage(`${app.name} is unguarded — launched freely`);
+      return;
+    }
+    setGatekeeperOverlay({
+      stage: 'breathing',
+      appId,
+      secondsLeft: breathDurationSecs,
+      totalSeconds: breathDurationSecs,
+    });
+  };
+
+  const handleStartMiniSession = (appId: string, durationMins: number) => {
+    const maxAvail = getAvailableMinsForApp(appId);
+    const capped = Math.max(1, Math.min(maxAvail, durationMins));
+
+    setGuardedApps((prev) =>
+      prev.map((a) =>
+        a.id === appId ? { ...a, usedTodayMins: a.usedTodayMins + capped } : a
+      )
+    );
+    if (accessMode === 'earned_access') {
+      setAcquiredBankMins((prev) => Math.max(0, prev - capped));
+    }
+
+    if (authToken) {
+      api.consumeGuardedApp(authToken, appId, todayKey, capped).catch(() => {});
+    }
+
+    setActiveMiniSession({
+      appId,
+      durationMins: capped,
+      remainingSeconds: capped * 60,
+      totalSeconds: capped * 60,
+    });
+    setGatekeeperOverlay({ stage: 'in_app', appId });
+  };
+
+  const handleFastForwardMiniSession = () => {
+    if (!activeMiniSession) return;
+    const finishedAppId = activeMiniSession.appId;
+    const spent = activeMiniSession.durationMins;
+    setActiveMiniSession(null);
+    setGatekeeperOverlay({
+      stage: 'expired',
+      appId: finishedAppId,
+      minutesSpent: spent,
+    });
+  };
+
+  const handleStartFocusTimer = (hobbyId: string) => {
+    setGatekeeperOverlay(null);
+    setActiveMiniSession(null);
+    setFocusTimer({
+      hobbyId,
+      mode: 'stopwatch',
+      targetMins: 25,
+      elapsedSeconds: 0,
+      isRunning: true,
+    });
+  };
+
+  const handleCompleteFocusTimer = () => {
+    if (!focusTimer) return;
+    const mins = Math.max(1, Math.round(focusTimer.elapsedSeconds / 60));
+    logHobbyMinutes(focusTimer.hobbyId, mins);
+    setFocusTimer(null);
+  };
+
+  const handleAddHobby = async (payload: {
+    name: string;
+    icon: HobbyIconKey;
+    dailyGoalMins: number;
+    weeklyGoalMins: number;
+    tagline: string;
+  }) => {
+    if (authToken) {
+      try {
+        const created = await api.createHobby(authToken, payload);
+        setHobbies((prev) => [created, ...prev]);
+        setToastMessage(`Added ${payload.name} to Studio`);
+        return;
+      } catch {
+        // Fallback to local
+      }
+    }
+
+    const newHobby: Hobby = {
+      id: `hobby-${Date.now()}`,
+      name: payload.name,
+      icon: payload.icon,
+      dailyGoalMins: payload.dailyGoalMins,
+      weeklyGoalMins: payload.weeklyGoalMins,
+      tagline: payload.tagline,
+      activity: { [todayKey]: 0 },
+    };
+    setHobbies((prev) => [newHobby, ...prev]);
+    setToastMessage(`Added ${payload.name} to Studio`);
+  };
+
+  if (booting) {
+    return (
+      <SafeAreaView style={[styles.safeArea, styles.centerLoading]}>
+        <StatusBar style="light" />
+        <ActivityIndicator size="large" color={COLORS.emeraldLight} />
+        <Text style={styles.loadingText}>Restoring your Nirvana space...</Text>
+      </SafeAreaView>
+    );
+  }
+
+  if (!authToken && !offlineMode) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <StatusBar style="light" />
+        <AuthScreen
+          onAuthenticated={handleAuthenticated}
+          onContinueOffline={() => {
+            setOfflineMode(true);
+            setHobbies(INITIAL_HOBBIES);
+            setGuardedApps(INITIAL_GUARDED_APPS);
+          }}
+        />
+      </SafeAreaView>
+    );
+  }
+
+  const overlayApp = gatekeeperOverlay
+    ? guardedApps.find((a) => a.id === gatekeeperOverlay.appId)
+    : undefined;
+
+  const timerHobby = focusTimer
+    ? hobbies.find((h) => h.id === focusTimer.hobbyId)
+    : undefined;
+
+  const quickLogHobby = quickLogHobbyId
+    ? hobbies.find((h) => h.id === quickLogHobbyId)
+    : undefined;
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <StatusBar style="light" />
+
+      {/* Top Account Strip */}
+      <View style={styles.accountStrip}>
+        <View style={styles.accountLeft}>
+          <View style={styles.onlineDot} />
+          <Text style={styles.accountName} numberOfLines={1}>
+            {authUser ? `${authUser.name} • Synced` : 'Local Offline Mode'}
+          </Text>
+        </View>
+        <Pressable onPress={handleLogout} style={styles.signOutBtn}>
+          <Ionicons name="log-out-outline" size={14} color={COLORS.textMuted} />
+          <Text style={styles.signOutText}>{authUser ? 'Sign Out' : 'Sign In'}</Text>
+        </Pressable>
+      </View>
+
+      {toastMessage && (
+        <View style={styles.toast}>
+          <Text style={styles.toastText}>{toastMessage}</Text>
+        </View>
+      )}
+
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {activeTab === 'dashboard' && (
+          <DashboardTab
+            hobbies={hobbies}
+            guardedApps={guardedApps}
+            accessMode={accessMode}
+            acquiredBankMins={acquiredBankMins}
+            conversionRatio={conversionRatio}
+            aggregatedActivity={aggregatedActivity}
+            todayCreationMins={todayCreationMins}
+            todayConsumptionMins={todayConsumptionMins}
+            onStartTimer={handleStartFocusTimer}
+            onQuickLog={(id) => setQuickLogHobbyId(id)}
+            onGoToGuard={() => setActiveTab('guard')}
+          />
+        )}
+
+        {activeTab === 'studio' && (
+          <StudioTab
+            hobbies={hobbies}
+            onStartTimer={handleStartFocusTimer}
+            onQuickLog={(id) => setQuickLogHobbyId(id)}
+            onOpenAddHobby={() => setIsAddHobbyOpen(true)}
+          />
+        )}
+
+        {activeTab === 'guard' && (
+          <GuardTab
+            accessMode={accessMode}
+            onChangeAccessMode={(mode) => {
+              setAccessMode(mode);
+              syncSettings({ accessMode: mode });
+            }}
+            acquiredBankMins={acquiredBankMins}
+            conversionRatio={conversionRatio}
+            onChangeConversionRatio={(ratio) => {
+              setConversionRatio(ratio);
+              syncSettings({ conversionRatio: ratio });
+            }}
+            breathDurationSecs={breathDurationSecs}
+            onChangeBreathDuration={(secs) => {
+              setBreathDurationSecs(secs);
+              syncSettings({ breathDurationSecs: secs });
+            }}
+            guardedApps={guardedApps}
+            onToggleAppGuard={(appId) => {
+              setGuardedApps((prev) =>
+                prev.map((a) => {
+                  if (a.id !== appId) return a;
+                  const nextGuarded = !a.isGuarded;
+                  if (authToken) {
+                    api.updateGuardedApp(authToken, appId, { isGuarded: nextGuarded }).catch(() => {});
+                  }
+                  return { ...a, isGuarded: nextGuarded };
+                })
+              );
+            }}
+            onUpdateAppCap={(appId, newCap) => {
+              setGuardedApps((prev) =>
+                prev.map((a) => (a.id === appId ? { ...a, dailyCapMins: newCap } : a))
+              );
+              if (authToken) {
+                api.updateGuardedApp(authToken, appId, { dailyCapMins: newCap }).catch(() => {});
+              }
+            }}
+            onSimulateLaunch={handleSimulateLaunch}
+          />
+        )}
+
+        {activeTab === 'balance' && (
+          <BalanceTab
+            hobbies={hobbies}
+            guardedApps={guardedApps}
+            pastConsumption={pastConsumption}
+            todayConsumptionMins={todayConsumptionMins}
+            conversionRatio={conversionRatio}
+          />
+        )}
+      </ScrollView>
+
+      {/* Bottom 4-Tab Navigation Bar */}
+      <View style={styles.tabBar}>
+        {TABS.map((tab) => {
+          const isActive = activeTab === tab.id;
+          return (
+            <Pressable
+              key={tab.id}
+              onPress={() => setActiveTab(tab.id)}
+              style={styles.tabBtn}
+            >
+              <Ionicons
+                name={isActive ? tab.activeIcon : tab.icon}
+                size={21}
+                color={isActive ? COLORS.emeraldLight : COLORS.textMuted}
+              />
+              <Text
+                style={[
+                  styles.tabLabel,
+                  { color: isActive ? COLORS.emeraldLight : COLORS.textMuted },
+                ]}
+              >
+                {tab.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {/* Overlays & Modals */}
+      <GatekeeperOverlay
+        overlay={gatekeeperOverlay}
+        app={overlayApp}
+        accessMode={accessMode}
+        maxAvailableMins={
+          gatekeeperOverlay ? getAvailableMinsForApp(gatekeeperOverlay.appId) : 0
+        }
+        conversionRatio={conversionRatio}
+        hobbies={hobbies}
+        activeMiniSession={activeMiniSession}
+        onCancelToNirvana={() => {
+          setActiveMiniSession(null);
+          setGatekeeperOverlay(null);
+        }}
+        onStartMiniSession={handleStartMiniSession}
+        onRedirectToTimer={handleStartFocusTimer}
+        onRedirectToQuickLog={(hobbyId) => {
+          setGatekeeperOverlay(null);
+          setQuickLogHobbyId(hobbyId);
+        }}
+        onFastForwardMiniSession={handleFastForwardMiniSession}
+        onReCheckIn={handleSimulateLaunch}
+      />
+
+      <FocusTimerModal
+        timer={focusTimer}
+        hobby={timerHobby}
+        accessMode={accessMode}
+        conversionRatio={conversionRatio}
+        onToggleRun={() =>
+          setFocusTimer((prev) =>
+            prev ? { ...prev, isRunning: !prev.isRunning } : null
+          )
+        }
+        onSwitchMode={(mode) =>
+          setFocusTimer((prev) => (prev ? { ...prev, mode } : null))
+        }
+        onFastForward5m={() =>
+          setFocusTimer((prev) =>
+            prev ? { ...prev, elapsedSeconds: prev.elapsedSeconds + 600 } : null
+          )
+        }
+        onCompleteSession={handleCompleteFocusTimer}
+        onClose={() => setFocusTimer(null)}
+      />
+
+      <QuickLogModal
+        hobby={quickLogHobby}
+        accessMode={accessMode}
+        conversionRatio={conversionRatio}
+        onLog={(hobbyId, mins) => {
+          logHobbyMinutes(hobbyId, mins);
+          setQuickLogHobbyId(null);
+        }}
+        onClose={() => setQuickLogHobbyId(null)}
+      />
+
+      <AddHobbyModal
+        isOpen={isAddHobbyOpen}
+        onAdd={handleAddHobby}
+        onClose={() => setIsAddHobbyOpen(false)}
+      />
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: COLORS.bg,
+    paddingTop: Platform.OS === 'android' ? RNStatusBar.currentHeight ?? 0 : 0,
+  },
+  centerLoading: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+  },
+  loadingText: {
+    fontSize: 13,
+    color: COLORS.textMuted,
+  },
+  accountStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(30, 41, 59, 0.9)',
+  },
+  accountLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flex: 1,
+  },
+  onlineDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: COLORS.emeraldLight,
+  },
+  accountName: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.textMuted,
+  },
+  signOutBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: COLORS.card,
+  },
+  signOutText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.textMuted,
+  },
+  toast: {
+    position: 'absolute',
+    top: Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 0) + 46 : 86,
+    alignSelf: 'center',
+    zIndex: 50,
+    backgroundColor: '#064E3B',
+    borderWidth: 1,
+    borderColor: COLORS.emeraldBorder,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+  toastText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#A7F3D0',
+  },
+  scroll: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+  },
+  tabBar: {
+    flexDirection: 'row',
+    backgroundColor: COLORS.bgDeep,
+    borderTopWidth: 1,
+    borderTopColor: '#1E293B',
+    paddingTop: 8,
+    paddingBottom: Platform.OS === 'ios' ? 4 : 10,
+    paddingHorizontal: 8,
+  },
+  tabBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+    paddingVertical: 4,
+  },
+  tabLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+});
