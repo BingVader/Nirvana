@@ -127,6 +127,7 @@ app.get('/api/state', requireAuth, async (req, res) => {
       id: String(h._id),
       name: h.name,
       icon: h.icon,
+      color: h.color || 'emerald',
       dailyGoalMins: h.dailyGoalMins,
       weeklyGoalMins: h.weeklyGoalMins,
       tagline: h.tagline,
@@ -212,7 +213,7 @@ app.patch('/api/settings', requireAuth, async (req, res) => {
 
 app.post('/api/hobbies', requireAuth, async (req, res) => {
   try {
-    const { name, icon, dailyGoalMins, weeklyGoalMins, tagline } = req.body || {};
+    const { name, icon, color, dailyGoalMins, weeklyGoalMins, tagline } = req.body || {};
     const cleanName = String(name || '').trim();
     if (!cleanName) {
       return res.status(400).json({ error: 'Hobby name is required.' });
@@ -222,6 +223,7 @@ app.post('/api/hobbies', requireAuth, async (req, res) => {
       userId: req.userId,
       name: cleanName,
       icon: icon || 'palette',
+      color: color || 'emerald',
       dailyGoalMins: Number(dailyGoalMins) || 25,
       weeklyGoalMins: Number(weeklyGoalMins) || 150,
       tagline: String(tagline || '').trim() || 'Intentional daily practice',
@@ -232,6 +234,7 @@ app.post('/api/hobbies', requireAuth, async (req, res) => {
       id: String(created._id),
       name: created.name,
       icon: created.icon,
+      color: created.color,
       dailyGoalMins: created.dailyGoalMins,
       weeklyGoalMins: created.weeklyGoalMins,
       tagline: created.tagline,

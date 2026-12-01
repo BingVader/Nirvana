@@ -16,6 +16,7 @@ export interface Hobby {
   id: string;
   name: string;
   icon: HobbyIconKey;
+  color?: string;
   dailyGoalMins: number;
   weeklyGoalMins: number;
   tagline: string;

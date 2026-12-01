@@ -2,7 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AccessMode, GuardedApp, Hobby } from '../types';
-import { COLORS } from '../theme';
+import { COLORS, getHobbyTheme } from '../theme';
 import { calculateStreak, getTodayKey } from '../utils/dateUtils';
 import { ContributionHeatmap } from './ContributionHeatmap';
 import { HobbyIcon } from './HobbyIcon';
@@ -154,21 +154,42 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         const todayMins = hobby.activity[todayKey] ?? 0;
         const streak = calculateStreak(hobby.activity);
         const isEmptyToday = todayMins === 0;
+        const hTheme = getHobbyTheme(hobby.color);
 
         return (
           <View key={hobby.id} style={styles.hobbyCard}>
             <View style={styles.hobbyTopRow}>
               <View style={styles.hobbyLeft}>
-                <View style={styles.hobbyIconBox}>
-                  <HobbyIcon icon={hobby.icon} size={18} color={COLORS.emeraldLight} />
+                <View
+                  style={[
+                    styles.hobbyIconBox,
+                    { backgroundColor: hTheme.bg, borderColor: hTheme.border },
+                  ]}
+                >
+                  <HobbyIcon icon={hobby.icon} size={18} color={hTheme.light} />
                 </View>
                 <View style={styles.hobbyInfo}>
                   <View style={styles.hobbyNameRow}>
                     <Text style={styles.hobbyName} numberOfLines={1}>
                       {hobby.name}
                     </Text>
-                    <View style={isEmptyToday ? styles.pillAmber : styles.pillEmerald}>
-                      <Text style={isEmptyToday ? styles.pillAmberText : styles.pillEmeraldText}>
+                    <View
+                      style={
+                        isEmptyToday
+                          ? styles.pillAmber
+                          : [
+                              styles.pillEmerald,
+                              { backgroundColor: hTheme.bg, borderColor: hTheme.border },
+                            ]
+                      }
+                    >
+                      <Text
+                        style={
+                          isEmptyToday
+                            ? styles.pillAmberText
+                            : [styles.pillEmeraldText, { color: hTheme.light }]
+                        }
+                      >
                         {isEmptyToday ? 'Empty today' : `${todayMins}m today`}
                       </Text>
                     </View>
@@ -186,7 +207,10 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 <Pressable onPress={() => onQuickLog(hobby.id)} style={styles.iconActionBtn}>
                   <Ionicons name="add" size={18} color={COLORS.text} />
                 </Pressable>
-                <Pressable onPress={() => onStartTimer(hobby.id)} style={styles.focusBtn}>
+                <Pressable
+                  onPress={() => onStartTimer(hobby.id)}
+                  style={[styles.focusBtn, { backgroundColor: hTheme.base }]}
+                >
                   <Ionicons name="play" size={13} color="#020617" />
                   <Text style={styles.focusBtnText}>Focus</Text>
                 </Pressable>
@@ -198,6 +222,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               weeks={12}
               compact
               highlightTodayEmpty={isEmptyToday}
+              colorKey={hobby.color}
             />
           </View>
         );

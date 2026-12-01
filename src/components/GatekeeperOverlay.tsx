@@ -345,6 +345,7 @@ export const GatekeeperOverlay: React.FC<GatekeeperOverlayProps> = ({
                   weeks={10}
                   compact
                   highlightTodayEmpty={isEmpty}
+                  colorKey={hobby.color}
                 />
               </View>
             );

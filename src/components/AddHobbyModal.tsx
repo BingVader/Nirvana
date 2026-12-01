@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { HobbyIconKey } from '../types';
-import { COLORS } from '../theme';
+import { COLORS, HOBBY_COLOR_OPTIONS } from '../theme';
 import { HOBBY_ICON_OPTIONS, HobbyIcon } from './HobbyIcon';
 import { RangeControl } from './RangeControl';
 
@@ -11,6 +11,7 @@ interface AddHobbyModalProps {
   onAdd: (payload: {
     name: string;
     icon: HobbyIconKey;
+    color: string;
     dailyGoalMins: number;
     weeklyGoalMins: number;
     tagline: string;
@@ -21,6 +22,7 @@ interface AddHobbyModalProps {
 export const AddHobbyModal: React.FC<AddHobbyModalProps> = ({ isOpen, onAdd, onClose }) => {
   const [name, setName] = useState('');
   const [icon, setIcon] = useState<HobbyIconKey>('palette');
+  const [color, setColor] = useState<string>('rose');
   const [dailyGoalMins, setDailyGoalMins] = useState(25);
   const [tagline, setTagline] = useState('');
 
@@ -32,6 +34,7 @@ export const AddHobbyModal: React.FC<AddHobbyModalProps> = ({ isOpen, onAdd, onC
     onAdd({
       name: trimmed,
       icon,
+      color,
       dailyGoalMins,
       weeklyGoalMins: dailyGoalMins * 6,
       tagline: tagline.trim() || 'Intentional daily practice',
@@ -62,6 +65,26 @@ export const AddHobbyModal: React.FC<AddHobbyModalProps> = ({ isOpen, onAdd, onC
               onChangeText={setName}
               style={styles.input}
             />
+          </View>
+
+          <View style={{ gap: 6 }}>
+            <Text style={styles.label}>Choose Color</Text>
+            <View style={styles.colorRow}>
+              {HOBBY_COLOR_OPTIONS.map((c) => {
+                const active = color === c.key;
+                return (
+                  <Pressable
+                    key={c.key}
+                    onPress={() => setColor(c.key)}
+                    style={[
+                      styles.colorDot,
+                      { backgroundColor: c.base },
+                      active && styles.colorDotActive,
+                    ]}
+                  />
+                );
+              })}
+            </View>
           </View>
 
           <View style={{ gap: 6 }}>
@@ -161,6 +184,18 @@ const styles = StyleSheet.create({
     borderColor: '#334155',
     color: COLORS.text,
     fontSize: 13,
+  },
+  colorRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
+  colorDot: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  colorDotActive: {
+    borderColor: '#F8FAFC',
+    transform: [{ scale: 1.12 }],
   },
   iconGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   iconOpt: {

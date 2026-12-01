@@ -1,5 +1,4 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import Constants from 'expo-constants';
 import { AccessMode, DailyConsumptionHistory, GuardedApp, Hobby, HobbyIconKey } from '../types';
 
 const TOKEN_KEY = 'nirvana_auth_token';
@@ -27,13 +26,6 @@ export interface BackendStateResponse {
 export function getDefaultServerUrl(): string {
   if (process.env.EXPO_PUBLIC_API_URL) {
     return process.env.EXPO_PUBLIC_API_URL.replace(/\/+$/, '');
-  }
-  const hostUri = Constants.expoConfig?.hostUri;
-  if (hostUri && !hostUri.includes('exp.direct')) {
-    const host = hostUri.split(':')[0];
-    if (host) {
-      return `http://${host}:4000`;
-    }
   }
   return 'http://localhost:4000';
 }
@@ -135,6 +127,7 @@ export const api = {
     payload: {
       name: string;
       icon: HobbyIconKey;
+      color?: string;
       dailyGoalMins: number;
       weeklyGoalMins: number;
       tagline: string;

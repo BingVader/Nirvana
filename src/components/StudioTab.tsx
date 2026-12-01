@@ -2,7 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Hobby } from '../types';
-import { COLORS } from '../theme';
+import { COLORS, getHobbyTheme } from '../theme';
 import {
   calculateStreak,
   formatMinutesToHours,
@@ -45,13 +45,19 @@ export const StudioTab: React.FC<StudioTabProps> = ({
         const streak = calculateStreak(hobby.activity);
         const totalMins = getTotalMinutes(hobby.activity);
         const goalPct = Math.min(100, Math.round((todayMins / hobby.dailyGoalMins) * 100));
+        const hTheme = getHobbyTheme(hobby.color);
 
         return (
           <View key={hobby.id} style={styles.card}>
             <View style={styles.cardTop}>
               <View style={styles.cardLeft}>
-                <View style={styles.iconBox}>
-                  <HobbyIcon icon={hobby.icon} size={20} color={COLORS.emeraldLight} />
+                <View
+                  style={[
+                    styles.iconBox,
+                    { backgroundColor: hTheme.bg, borderColor: hTheme.border },
+                  ]}
+                >
+                  <HobbyIcon icon={hobby.icon} size={20} color={hTheme.light} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.hobbyName}>{hobby.name}</Text>
@@ -76,12 +82,12 @@ export const StudioTab: React.FC<StudioTabProps> = ({
                 <Text style={styles.goalLabel}>
                   Today: <Text style={styles.goalBold}>{todayMins}m</Text> / {hobby.dailyGoalMins}m
                 </Text>
-                <Text style={todayMins > 0 ? styles.goalDone : styles.goalEmpty}>
+                <Text style={todayMins > 0 ? [styles.goalDone, { color: hTheme.light }] : styles.goalEmpty}>
                   {todayMins > 0 ? `${goalPct}% complete` : 'Square still empty'}
                 </Text>
               </View>
               <View style={styles.progressTrack}>
-                <View style={[styles.progressFill, { width: `${goalPct}%` }]} />
+                <View style={[styles.progressFill, { width: `${goalPct}%`, backgroundColor: hTheme.light }]} />
               </View>
             </View>
 
@@ -91,16 +97,20 @@ export const StudioTab: React.FC<StudioTabProps> = ({
                 weeks={14}
                 highlightTodayEmpty={todayMins === 0}
                 label="14-Week Consistency"
+                colorKey={hobby.color}
               />
             </View>
 
             <View style={styles.actionsRow}>
-              <Pressable onPress={() => onStartTimer(hobby.id)} style={styles.primaryBtn}>
+              <Pressable
+                onPress={() => onStartTimer(hobby.id)}
+                style={[styles.primaryBtn, { backgroundColor: hTheme.base }]}
+              >
                 <Ionicons name="play" size={14} color="#020617" />
                 <Text style={styles.primaryBtnText}>Start Focus Timer</Text>
               </Pressable>
               <Pressable onPress={() => onQuickLog(hobby.id)} style={styles.secondaryBtn}>
-                <Ionicons name="add" size={16} color={COLORS.emeraldLight} />
+                <Ionicons name="add" size={16} color={hTheme.light} />
                 <Text style={styles.secondaryBtnText}>Quick Manual Log</Text>
               </Pressable>
             </View>

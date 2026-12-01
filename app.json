@@ -10,6 +10,7 @@
       "supportsTablet": false
     },
     "android": {
+      "package": "com.nirvana.app",
       "backgroundColor": "#0F172A"
     },
     "web": {

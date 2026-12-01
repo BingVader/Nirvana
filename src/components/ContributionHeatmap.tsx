@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { COLORS } from '../theme';
+import { COLORS, getHobbyTheme } from '../theme';
 import { buildHeatmapGrid, formatReadableDate, getTodayKey } from '../utils/dateUtils';
 
 interface ContributionHeatmapProps {
@@ -9,13 +9,14 @@ interface ContributionHeatmapProps {
   compact?: boolean;
   highlightTodayEmpty?: boolean;
   label?: string;
+  colorKey?: string;
 }
 
-function getCellColor(minutes: number): string {
-  if (minutes <= 0) return '#1E293B';
-  if (minutes <= 15) return '#065F46';
-  if (minutes <= 45) return '#059669';
-  return '#34D399';
+function getCellColor(minutes: number, shades: [string, string, string, string]): string {
+  if (minutes <= 0) return shades[0];
+  if (minutes <= 15) return shades[1];
+  if (minutes <= 45) return shades[2];
+  return shades[3];
 }
 
 export const ContributionHeatmap: React.FC<ContributionHeatmapProps> = ({
@@ -24,7 +25,9 @@ export const ContributionHeatmap: React.FC<ContributionHeatmapProps> = ({
   compact = false,
   highlightTodayEmpty = false,
   label,
+  colorKey,
 }) => {
+  const theme = getHobbyTheme(colorKey);
   const grid = useMemo(() => buildHeatmapGrid(weeks), [weeks]);
   const todayKey = getTodayKey();
   const [selectedCell, setSelectedCell] = useState<{ dateKey: string; mins: number } | null>(null);
@@ -35,8 +38,13 @@ export const ContributionHeatmap: React.FC<ContributionHeatmapProps> = ({
         <View style={styles.headerRow}>
           <Text style={styles.label}>{label ?? 'Activity'}</Text>
           {selectedCell && (
-            <View style={styles.tooltipPill}>
-              <Text style={styles.tooltipText}>
+            <View
+              style={[
+                styles.tooltipPill,
+                { backgroundColor: theme.bg, borderColor: theme.border },
+              ]}
+            >
+              <Text style={[styles.tooltipText, { color: theme.light }]}>
                 {selectedCell.dateKey === todayKey
                   ? 'Today'
                   : formatReadableDate(selectedCell.dateKey)}{' '}
@@ -63,7 +71,7 @@ export const ContributionHeatmap: React.FC<ContributionHeatmapProps> = ({
               const mins = activity[dateKey] ?? 0;
               const isToday = dateKey === todayKey;
               const isSelected = selectedCell?.dateKey === dateKey;
-              const bg = getCellColor(mins);
+              const bg = getCellColor(mins, theme.shades);
 
               let borderColor = 'rgba(51, 65, 85, 0.45)';
               let borderWidth = 1;
@@ -71,7 +79,7 @@ export const ContributionHeatmap: React.FC<ContributionHeatmapProps> = ({
                 borderColor = COLORS.amberLight;
                 borderWidth = 1.5;
               } else if (isToday && mins > 0) {
-                borderColor = COLORS.emeraldLight;
+                borderColor = theme.light;
                 borderWidth = 1.5;
               } else if (isToday) {
                 borderColor = '#94A3B8';
@@ -107,10 +115,10 @@ export const ContributionHeatmap: React.FC<ContributionHeatmapProps> = ({
           <Text style={styles.legendText}>{weeks} weeks ago</Text>
           <View style={styles.legendBoxes}>
             <Text style={styles.legendText}>Less</Text>
-            <View style={[styles.legendDot, { backgroundColor: '#1E293B', borderWidth: 1, borderColor: '#334155' }]} />
-            <View style={[styles.legendDot, { backgroundColor: '#065F46' }]} />
-            <View style={[styles.legendDot, { backgroundColor: '#059669' }]} />
-            <View style={[styles.legendDot, { backgroundColor: '#34D399' }]} />
+            <View style={[styles.legendDot, { backgroundColor: theme.shades[0], borderWidth: 1, borderColor: '#334155' }]} />
+            <View style={[styles.legendDot, { backgroundColor: theme.shades[1] }]} />
+            <View style={[styles.legendDot, { backgroundColor: theme.shades[2] }]} />
+            <View style={[styles.legendDot, { backgroundColor: theme.shades[3] }]} />
             <Text style={styles.legendText}>More</Text>
           </View>
         </View>

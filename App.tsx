@@ -362,6 +362,7 @@ export default function App() {
   const handleAddHobby = async (payload: {
     name: string;
     icon: HobbyIconKey;
+    color: string;
     dailyGoalMins: number;
     weeklyGoalMins: number;
     tagline: string;
@@ -381,6 +382,7 @@ export default function App() {
       id: `hobby-${Date.now()}`,
       name: payload.name,
       icon: payload.icon,
+      color: payload.color,
       dailyGoalMins: payload.dailyGoalMins,
       weeklyGoalMins: payload.weeklyGoalMins,
       tagline: payload.tagline,
