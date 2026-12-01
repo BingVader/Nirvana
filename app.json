@@ -19,7 +19,14 @@
     },
     "plugins": [
       "expo-status-bar",
-      "./plugins/with-installed-apps"
-    ]
+      "./plugins/with-installed-apps",
+      "./plugins/withNirvanaBlocker"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "3769b06d-cc02-4ba8-b563-942d938ba058"
+      }
+    },
+    "owner": "bingvader"
   }
 }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Platform,
   Pressable,
   SafeAreaView,
@@ -32,6 +33,11 @@ import {
   getStoredToken,
   setStoredToken,
 } from './src/services/api';
+import {
+  APP_PACKAGE_MAP,
+  findAppIdByPackage,
+  nativeBlocker,
+} from './src/services/nativeBlocker';
 import { AuthScreen } from './src/components/AuthScreen';
 import { DashboardTab } from './src/components/DashboardTab';
 import { StudioTab } from './src/components/StudioTab';
@@ -83,6 +89,11 @@ export default function App() {
   const [quickLogHobbyId, setQuickLogHobbyId] = useState<string | null>(null);
   const [isAddHobbyOpen, setIsAddHobbyOpen] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [nativeStatus, setNativeStatus] = useState({
+    supported: nativeBlocker.isSupported(),
+    accessibilityEnabled: false,
+    overlayEnabled: false,
+  });
 
   const todayKey = getTodayKey();
 
@@ -126,6 +137,59 @@ export default function App() {
     const t = setTimeout(() => setToastMessage(null), 3200);
     return () => clearTimeout(t);
   }, [toastMessage]);
+
+  // Sync guarded Android packages to native AccessibilityService
+  useEffect(() => {
+    if (!nativeBlocker.isSupported()) return;
+    const pkgs = guardedApps
+      .filter((a) => a.isGuarded)
+      .map((a) => a.packageName || APP_PACKAGE_MAP[a.id])
+      .filter((p): p is string => Boolean(p));
+    nativeBlocker.syncGuardedPackages(pkgs);
+  }, [guardedApps]);
+
+  // Check native permissions & pending intercept/expiry events on foreground
+  useEffect(() => {
+    if (!nativeBlocker.isSupported()) return;
+
+    const checkNativeState = async () => {
+      const status = await nativeBlocker.getPermissionStatus();
+      setNativeStatus(status);
+
+      const pending = await nativeBlocker.consumePendingEvent();
+      if (!pending) return;
+
+      const matchedApp = guardedApps.find(
+        (a) => (a.packageName || APP_PACKAGE_MAP[a.id]) === pending.packageName
+      );
+      const appId = matchedApp?.id || findAppIdByPackage(pending.packageName);
+      if (!appId) return;
+
+      if (pending.type === 'intercept') {
+        setGatekeeperOverlay({
+          stage: 'breathing',
+          appId,
+          secondsLeft: breathDurationSecs,
+          totalSeconds: breathDurationSecs,
+        });
+      } else if (pending.type === 'expired') {
+        setActiveMiniSession(null);
+        setGatekeeperOverlay({
+          stage: 'expired',
+          appId,
+          minutesSpent: activeMiniSession?.durationMins ?? 5,
+        });
+      }
+    };
+
+    checkNativeState();
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        checkNativeState();
+      }
+    });
+    return () => sub.remove();
+  }, [guardedApps, breathDurationSecs, activeMiniSession]);
 
   const handleAuthenticated = async (token: string, user: AuthUser) => {
     await setStoredToken(token);
@@ -316,13 +380,23 @@ export default function App() {
       api.consumeGuardedApp(authToken, appId, todayKey, capped).catch(() => {});
     }
 
+    const targetApp = guardedApps.find((a) => a.id === appId);
+    const targetPkg = targetApp?.packageName || APP_PACKAGE_MAP[appId];
+    if (nativeBlocker.isSupported() && targetPkg) {
+      nativeBlocker.startMiniSession(targetPkg, capped * 60);
+      setGatekeeperOverlay(null);
+      nativeBlocker.openApp(targetPkg).catch(() => {});
+    }
+
     setActiveMiniSession({
       appId,
       durationMins: capped,
       remainingSeconds: capped * 60,
       totalSeconds: capped * 60,
     });
-    setGatekeeperOverlay({ stage: 'in_app', appId });
+    if (!nativeBlocker.isSupported()) {
+      setGatekeeperOverlay({ stage: 'in_app', appId });
+    }
   };
 
   const handleFastForwardMiniSession = () => {
@@ -569,6 +643,9 @@ export default function App() {
               setGuardedApps((prev) => prev.map((app) => app.id === appId ? { ...app, instagramBlockScope: scope } : app));
               if (authToken) api.updateGuardedApp(authToken, appId, { instagramBlockScope: scope }).catch(() => {});
             }}
+            nativeStatus={nativeStatus}
+            onOpenAccessibility={() => nativeBlocker.openAccessibilitySettings()}
+            onOpenOverlay={() => nativeBlocker.openOverlaySettings()}
           />
         )}
 

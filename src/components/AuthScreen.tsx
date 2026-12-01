@@ -30,7 +30,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-
   const handleSubmit = async () => {
     setError(null);
     setLoading(true);
@@ -44,7 +43,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       setError(
         err instanceof Error
           ? err.message
-          : 'Could not reach Nirvana server.'
+          : 'Could not reach Nirvana server. Please try again.'
       );
     } finally {
       setLoading(false);
@@ -60,7 +59,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     } catch (err) {
       setError(
         err instanceof Error
-          ? `${err.message} (You can also use Offline Mode)`
+          ? err.message
           : 'Could not connect to server.'
       );
     } finally {
@@ -182,12 +181,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </Pressable>
         </View>
 
-        {/* Offline Fallback */}
-        <View style={styles.footerCard}>
-          <Pressable onPress={onContinueOffline} style={styles.offlineBtn}>
-            <Text style={styles.offlineText}>Continue in Local Offline Mode</Text>
-          </Pressable>
-        </View>
+        <Pressable onPress={onContinueOffline} style={styles.offlineBtn}>
+          <Text style={styles.offlineText}>Continue in Local Offline Mode</Text>
+        </Pressable>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -285,22 +281,6 @@ const styles = StyleSheet.create({
     borderColor: COLORS.amberBorder,
   },
   demoBtnText: { fontSize: 12, fontWeight: '700', color: '#FDE68A' },
-  footerCard: {
-    borderRadius: 16,
-    backgroundColor: 'rgba(30, 41, 59, 0.55)',
-    borderWidth: 1,
-    borderColor: '#1E293B',
-    padding: 12,
-    gap: 10,
-  },
-  serverToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  rowGap6: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  serverLabel: { fontSize: 12, fontWeight: '600', color: COLORS.textMuted },
-  hintText: { fontSize: 11, color: COLORS.textDim, lineHeight: 16 },
-  offlineBtn: { alignItems: 'center', paddingVertical: 4 },
+  offlineBtn: { alignItems: 'center', paddingVertical: 8 },
   offlineText: { fontSize: 12, fontWeight: '600', color: COLORS.textMuted },
 });

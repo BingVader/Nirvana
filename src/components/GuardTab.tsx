@@ -20,6 +20,13 @@ interface GuardTabProps {
   onSimulateLaunch: (appId: string) => void;
   onAddInstalledApp: (app: InstalledDeviceApp) => Promise<void>;
   onUpdateInstagramScope: (appId: string, scope: 'whole_app' | 'reels_only') => void;
+  nativeStatus?: {
+    supported: boolean;
+    accessibilityEnabled: boolean;
+    overlayEnabled: boolean;
+  };
+  onOpenAccessibility?: () => void;
+  onOpenOverlay?: () => void;
 }
 
 const BREATH_PILLS = [3, 5, 10, 15, 30];
@@ -38,6 +45,9 @@ export const GuardTab: React.FC<GuardTabProps> = ({
   onSimulateLaunch,
   onAddInstalledApp,
   onUpdateInstagramScope,
+  nativeStatus,
+  onOpenAccessibility,
+  onOpenOverlay,
 }) => {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [deviceApps, setDeviceApps] = useState<InstalledDeviceApp[]>([]);
@@ -66,6 +76,91 @@ export const GuardTab: React.FC<GuardTabProps> = ({
       <View>
         <Text style={styles.eyebrow}>GATEKEEPER</Text>
         <Text style={styles.title}>Intentional Friction &amp; Limits</Text>
+      </View>
+
+      {/* Native Android Blocker Status Card */}
+      <View style={styles.card}>
+        <View style={styles.rowBetween}>
+          <View style={styles.rowGap6}>
+            <Ionicons name="phone-portrait-outline" size={16} color={COLORS.emeraldLight} />
+            <Text style={styles.sectionLabel}>Android System Blocker</Text>
+          </View>
+          <View
+            style={
+              nativeStatus?.supported &&
+              nativeStatus.accessibilityEnabled &&
+              nativeStatus.overlayEnabled
+                ? styles.badgeEmerald
+                : styles.badgeAmber
+            }
+          >
+            <Text
+              style={[
+                styles.badgeSmallText,
+                {
+                  color:
+                    nativeStatus?.supported &&
+                    nativeStatus.accessibilityEnabled &&
+                    nativeStatus.overlayEnabled
+                      ? '#6EE7B7'
+                      : '#FCD34D',
+                },
+              ]}
+            >
+              {nativeStatus?.supported
+                ? nativeStatus.accessibilityEnabled && nativeStatus.overlayEnabled
+                  ? 'Active on Device'
+                  : 'Setup Needed'
+                : 'Expo Go (Sim Mode)'}
+            </Text>
+          </View>
+        </View>
+
+        {!nativeStatus?.supported ? (
+          <Text style={styles.helperText}>
+            Expo Go sandboxes background app detection. Build &amp; install the standalone{' '}
+            <Text style={styles.helperBold}>.apk</Text> to enable real OS-level blocking for
+            Instagram, YouTube, TikTok, Reddit, X, and any installed app.
+          </Text>
+        ) : (
+          <View style={{ gap: 8 }}>
+            <View style={styles.rowBetween}>
+              <Text style={styles.metaText}>1. Accessibility Service (detects guarded apps)</Text>
+              <Pressable
+                onPress={onOpenAccessibility}
+                style={[
+                  styles.permBtn,
+                  nativeStatus.accessibilityEnabled && styles.permBtnDone,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.permBtnText,
+                    nativeStatus.accessibilityEnabled && { color: '#6EE7B7' },
+                  ]}
+                >
+                  {nativeStatus.accessibilityEnabled ? 'Enabled' : 'Enable'}
+                </Text>
+              </Pressable>
+            </View>
+            <View style={styles.rowBetween}>
+              <Text style={styles.metaText}>2. Display Over Other Apps</Text>
+              <Pressable
+                onPress={onOpenOverlay}
+                style={[styles.permBtn, nativeStatus.overlayEnabled && styles.permBtnDone]}
+              >
+                <Text
+                  style={[
+                    styles.permBtnText,
+                    nativeStatus.overlayEnabled && { color: '#6EE7B7' },
+                  ]}
+                >
+                  {nativeStatus.overlayEnabled ? 'Allowed' : 'Allow'}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
       </View>
 
       {/* Mode Toggle Card */}
@@ -339,7 +434,11 @@ export const GuardTab: React.FC<GuardTabProps> = ({
                   !app.isGuarded && { color: COLORS.textMuted },
                 ]}
               >
-                {app.isGuarded ? 'Simulate App Launch' : 'Launch (Unguarded)'}
+                {app.isGuarded
+                  ? nativeStatus?.supported
+                    ? 'Test Guard Flow'
+                    : 'Simulate App Launch'
+                  : 'Launch (Unguarded)'}
               </Text>
             </Pressable>
           </View>
@@ -517,4 +616,17 @@ const styles = StyleSheet.create({
   },
   simBtnMuted: { opacity: 0.6 },
   simBtnText: { fontSize: 12, fontWeight: '700', color: COLORS.text },
+  permBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: COLORS.amberBg,
+    borderWidth: 1,
+    borderColor: COLORS.amberBorder,
+  },
+  permBtnDone: {
+    backgroundColor: COLORS.emeraldBg,
+    borderColor: COLORS.emeraldBorder,
+  },
+  permBtnText: { fontSize: 11, fontWeight: '700', color: '#FCD34D' },
 });
