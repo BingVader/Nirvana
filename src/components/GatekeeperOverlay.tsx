@@ -138,7 +138,7 @@ export const GatekeeperOverlay: React.FC<GatekeeperOverlayProps> = ({
     }
 
     // Stage 2: Decision (Available Time > 0m)
-    if (overlay.stage === 'decision') {
+    if (overlay.stage === 'decision' && maxAvailableMins > 0) {
       const parsedCustom = Number(customMins);
       const effectiveDuration =
         customMins.trim() !== '' && !Number.isNaN(parsedCustom) && parsedCustom > 0
@@ -266,7 +266,7 @@ export const GatekeeperOverlay: React.FC<GatekeeperOverlayProps> = ({
     }
 
     // Stage 3: Strict Lockout (0m — Zero Bypass)
-    if (overlay.stage === 'lockout') {
+    if (overlay.stage === 'lockout' || (overlay.stage === 'decision' && maxAvailableMins <= 0)) {
       return (
         <ScrollView contentContainerStyle={styles.scrollContent}>
           <View style={styles.topBar}>
@@ -435,14 +435,16 @@ export const GatekeeperOverlay: React.FC<GatekeeperOverlayProps> = ({
               <Ionicons name="sparkles" size={16} color="#020617" />
               <Text style={styles.primaryDarkText}>Return to Nirvana</Text>
             </Pressable>
-            <Pressable
-              onPress={() => onReCheckIn(app.id)}
-              style={styles.secondaryFullBtn}
-            >
-              <Text style={styles.secondaryFullText}>
-                New Intentional Check-In ({app.name})
-              </Text>
-            </Pressable>
+            {maxAvailableMins > 0 && (
+              <Pressable
+                onPress={() => onReCheckIn(app.id)}
+                style={styles.secondaryFullBtn}
+              >
+                <Text style={styles.secondaryFullText}>
+                  New Intentional Check-In ({maxAvailableMins}m left)
+                </Text>
+              </Pressable>
+            )}
           </View>
         </View>
       );

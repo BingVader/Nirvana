@@ -4,7 +4,6 @@ const {
   withAndroidManifest,
   withDangerousMod,
   withMainApplication,
-  withStringsXml,
 } = require('expo/config-plugins');
 
 function ensureDir(dirPath) {
@@ -20,8 +19,8 @@ import org.json.JSONObject
 object NirvanaBlockerStore {
     private const val PREFS_NAME = "nirvana_blocker_prefs"
     private const val KEY_GUARDED_PACKAGES = "guarded_packages"
+    private const val KEY_PACKAGE_SCOPES = "package_scopes"
     private const val KEY_ALLOWANCES = "active_allowances"
-    private const val KEY_SCOPES = "package_scopes"
     private const val KEY_PENDING_TYPE = "pending_type"
     private const val KEY_PENDING_PKG = "pending_pkg"
     private const val KEY_LAST_INTERCEPT_PKG = "last_intercept_pkg"
@@ -47,17 +46,9 @@ object NirvanaBlockerStore {
         prefs.edit().putStringSet(KEY_GUARDED_PACKAGES, packages).apply()
     }
 
-    // scope: "whole_app" (default) or "short_form_only" (Instagram Reels / YouTube Shorts)
     fun setPackageScopes(context: Context, scopesJson: String) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putString(KEY_SCOPES, scopesJson).apply()
-    }
-
-    fun isShortFormOnly(context: Context, packageName: String): Boolean {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val raw = prefs.getString(KEY_SCOPES, "{}") ?: "{}"
-        val json = try { JSONObject(raw) } catch (_: Exception) { return false }
-        return json.optString(packageName, "whole_app") == "short_form_only"
+        prefs.edit().putString(KEY_PACKAGE_SCOPES, scopesJson).apply()
     }
 
     fun setMiniSessionExpiry(context: Context, packageName: String, expiryMs: Long) {
@@ -85,7 +76,6 @@ object NirvanaBlockerStore {
         if (System.currentTimeMillis() < expiry) {
             return true
         }
-        // Expired: clean up
         json.remove(packageName)
         prefs.edit().putString(KEY_ALLOWANCES, json.toString()).apply()
         return false
@@ -128,86 +118,129 @@ object NirvanaBlockerStore {
 `;
 }
 
-function getAccessibilityServiceKt(pkg) {
+function getMonitorServiceKt(pkg) {
   return `package ${pkg}
 
-import android.accessibilityservice.AccessibilityService
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
+import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
-import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
 
-class NirvanaAccessibilityService : AccessibilityService() {
+class NirvanaMonitorService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
-    private var lastScanAt = 0L
+    private var lastEventTime = System.currentTimeMillis()
 
-    // View-id fragments that only exist while the short-form player is on screen.
-    // These are app-internal ids and can change between app versions.
-    private val shortFormIds = mapOf(
-        "com.instagram.android" to listOf(
-            "clips_viewer_view_pager", "clips_viewer_fragment", "clips_swipe_refresh_container",
-            "root_clips_layout", "clips_video_container", "clips_viewer_clip_item"
-        ),
-        "com.google.android.youtube" to listOf(
-            "reel_player_page_container", "reel_recycler", "reel_watch_fragment_root",
-            "shorts_player", "reel_player_underlay", "shorts_container"
-        )
-    )
+    private val pollRunnable = object : Runnable {
+        override fun run() {
+            checkForegroundApp()
+            handler.postDelayed(this, 600L)
+        }
+    }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null) return
-        val type = event.eventType
-        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
+    override fun onCreate() {
+        super.onCreate()
+        startForegroundNotification()
+        handler.post(pollRunnable)
+    }
 
-        val pkgName = event.packageName?.toString() ?: return
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(pollRunnable)
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun startForegroundNotification() {
+        val channelId = "nirvana_gatekeeper_channel"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                channelId,
+                "Nirvana Gatekeeper",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Monitors only your chosen guarded apps"
+                setShowBadge(false)
+            }
+            val manager = getSystemService(NotificationManager::class.java)
+            manager?.createNotificationChannel(channel)
+        }
+
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, channelId)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+
+        val notification = builder
+            .setContentTitle("Nirvana Gatekeeper")
+            .setContentText("Guarding your chosen focus apps")
+            .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
+            .setOngoing(true)
+            .build()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                1001,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(1001, notification)
+        }
+    }
+
+    private fun checkForegroundApp() {
+        val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return
+        val now = System.currentTimeMillis()
+        val events = usm.queryEvents(lastEventTime - 1000L, now)
+        var latestPkg: String? = null
+        val event = UsageEvents.Event()
+
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            val isResume = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                event.eventType == UsageEvents.Event.ACTIVITY_RESUMED
+            } else {
+                @Suppress("DEPRECATION")
+                event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
+            }
+            if (isResume && event.timeStamp >= lastEventTime) {
+                latestPkg = event.packageName
+                lastEventTime = event.timeStamp + 1
+            }
+        }
+
+        val pkgName = latestPkg ?: return
         if (pkgName == applicationContext.packageName) return
-        if (pkgName == "com.android.systemui" || pkgName == "android") return
 
         val guarded = NirvanaBlockerStore.getGuardedPackages(this)
         if (!guarded.contains(pkgName)) return
 
-        if (NirvanaBlockerStore.isMiniSessionActive(this, pkgName)) return
-
-        if (NirvanaBlockerStore.isShortFormOnly(this, pkgName) && shortFormIds.containsKey(pkgName)) {
-            handleShortFormScope(pkgName)
+        if (NirvanaBlockerStore.isMiniSessionActive(this, pkgName)) {
             return
         }
 
-        // Whole-app scope: only react to a window actually opening.
-        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        if (NirvanaBlockerStore.shouldThrottleIntercept(this, pkgName)) return
-        bringNirvanaToFront(pkgName)
-    }
-
-    private fun handleShortFormScope(pkgName: String) {
-        val now = System.currentTimeMillis()
-        if (now - lastScanAt < 300L) return
-        lastScanAt = now
-
-        val root = rootInActiveWindow ?: return
-        if (root.packageName?.toString() != pkgName) return
-        if (!isShortFormVisible(root, pkgName)) return
-        if (NirvanaBlockerStore.shouldThrottleIntercept(this, pkgName)) return
-
-        // Leave the short-form player first, then show the gate on top.
-        performGlobalAction(GLOBAL_ACTION_BACK)
-        handler.postDelayed({ bringNirvanaToFront(pkgName) }, 350L)
-    }
-
-    private fun isShortFormVisible(root: AccessibilityNodeInfo, pkgName: String): Boolean {
-        val ids = shortFormIds[pkgName] ?: return false
-        for (frag in ids) {
-            val hits = root.findAccessibilityNodeInfosByViewId("$pkgName:id/$frag")
-            if (hits != null && hits.any { it.isVisibleToUser }) return true
+        if (NirvanaBlockerStore.shouldThrottleIntercept(this, pkgName)) {
+            return
         }
-        return false
-    }
 
-    private fun bringNirvanaToFront(pkgName: String) {
         NirvanaBlockerStore.setPendingEvent(this, "intercept", pkgName)
+
         val launchIntent = packageManager.getLaunchIntentForPackage(applicationContext.packageName)
         if (launchIntent != null) {
             launchIntent.addFlags(
@@ -218,10 +251,6 @@ class NirvanaAccessibilityService : AccessibilityService() {
             startActivity(launchIntent)
         }
     }
-
-    override fun onInterrupt() {
-        // No-op
-    }
 }
 `;
 }
@@ -229,14 +258,15 @@ class NirvanaAccessibilityService : AccessibilityService() {
 function getBlockerModuleKt(pkg) {
   return `package ${pkg}
 
-import android.content.ComponentName
+import android.app.AppOpsManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.provider.Settings
-import android.text.TextUtils
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -252,28 +282,46 @@ class NirvanaBlockerModule(private val reactContext: ReactApplicationContext) :
 
     override fun getName(): String = "NirvanaBlocker"
 
+    private fun hasUsageStatsPermission(): Boolean {
+        val appOps = reactContext.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            appOps.unsafeCheckOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                reactContext.packageName
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            appOps.checkOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                reactContext.packageName
+            )
+        }
+        return mode == AppOpsManager.MODE_ALLOWED
+    }
+
+    private fun ensureMonitorRunning() {
+        if (!hasUsageStatsPermission()) return
+        val intent = Intent(reactContext, NirvanaMonitorService::class.java)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                reactContext.startForegroundService(intent)
+            } else {
+                reactContext.startService(intent)
+            }
+        } catch (_: Exception) {
+            // Ignore if background start restricted
+        }
+    }
+
     @ReactMethod
     fun isAccessibilityEnabled(promise: Promise) {
-        try {
-            val expected = ComponentName(reactContext, NirvanaAccessibilityService::class.java)
-            val enabledServices = Settings.Secure.getString(
-                reactContext.contentResolver,
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-            ) ?: ""
-            val splitter = TextUtils.SimpleStringSplitter(':')
-            splitter.setString(enabledServices)
-            var found = false
-            while (splitter.hasNext()) {
-                val comp = ComponentName.unflattenFromString(splitter.next())
-                if (comp != null && comp == expected) {
-                    found = true
-                    break
-                }
-            }
-            promise.resolve(found)
-        } catch (e: Exception) {
-            promise.resolve(false)
+        val granted = hasUsageStatsPermission()
+        if (granted) {
+            ensureMonitorRunning()
         }
+        promise.resolve(granted)
     }
 
     @ReactMethod
@@ -287,7 +335,7 @@ class NirvanaBlockerModule(private val reactContext: ReactApplicationContext) :
 
     @ReactMethod
     fun openAccessibilitySettings() {
-        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+        val intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         reactContext.startActivity(intent)
@@ -316,6 +364,7 @@ class NirvanaBlockerModule(private val reactContext: ReactApplicationContext) :
             }
         }
         NirvanaBlockerStore.setGuardedPackages(reactContext, set)
+        ensureMonitorRunning()
     }
 
     @ReactMethod
@@ -336,8 +385,8 @@ class NirvanaBlockerModule(private val reactContext: ReactApplicationContext) :
             if (launchIntent != null) {
                 launchIntent.addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
                 )
                 reactContext.startActivity(launchIntent)
             }
@@ -354,11 +403,11 @@ class NirvanaBlockerModule(private val reactContext: ReactApplicationContext) :
 
     @ReactMethod
     fun goHome() {
-        val intent = Intent(Intent.ACTION_MAIN).apply {
+        val home = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_HOME)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        reactContext.startActivity(intent)
+        reactContext.startActivity(home)
     }
 
     @ReactMethod
@@ -390,6 +439,15 @@ class NirvanaBlockerModule(private val reactContext: ReactApplicationContext) :
         }
         promise.resolve(map)
     }
+
+    @ReactMethod
+    fun updateStreakWidget(payloadJson: String) {
+        try {
+            NirvanaStreakWidgetProvider.savePayload(reactContext, payloadJson)
+        } catch (_: Exception) {
+            // Widget provider may not be present if widget plugin is disabled
+        }
+    }
 }
 `;
 }
@@ -414,43 +472,40 @@ class NirvanaBlockerPackage : ReactPackage {
 `;
 }
 
-const ACCESSIBILITY_XML = `<?xml version="1.0" encoding="utf-8"?>
-<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
-    android:accessibilityFeedbackType="feedbackGeneric"
-    android:accessibilityFlags="flagDefault|flagReportViewIds"
-    android:canRetrieveWindowContent="true"
-    android:description="@string/nirvana_accessibility_description"
-    android:notificationTimeout="100" />
-`;
-
 const withNirvanaBlocker = (config) => {
   const androidPackage = config.android?.package || 'com.nirvana.app';
 
-  // 1. Add permissions, queries, and AccessibilityService to AndroidManifest.xml
+  // 1. Add UsageStats, Overlay, ForegroundService permissions & NirvanaMonitorService (no AccessibilityService!)
   config = withAndroidManifest(config, (cfg) => {
     const manifest = cfg.modResults.manifest;
+    manifest.$['xmlns:tools'] = manifest.$['xmlns:tools'] || 'http://schemas.android.com/tools';
 
     manifest['uses-permission'] = manifest['uses-permission'] || [];
     const neededPerms = [
-      'android.permission.SYSTEM_ALERT_WINDOW',
-      'android.permission.FOREGROUND_SERVICE',
+      { name: 'android.permission.SYSTEM_ALERT_WINDOW' },
+      { name: 'android.permission.FOREGROUND_SERVICE' },
+      { name: 'android.permission.FOREGROUND_SERVICE_SPECIAL_USE' },
+      { name: 'android.permission.PACKAGE_USAGE_STATS', toolsIgnore: 'ProtectedPermissions' },
     ];
     for (const perm of neededPerms) {
       const exists = manifest['uses-permission'].some(
-        (p) => p.$?.['android:name'] === perm
+        (p) => p.$?.['android:name'] === perm.name
       );
       if (!exists) {
-        manifest['uses-permission'].push({ $: { 'android:name': perm } });
+        const entry = { $: { 'android:name': perm.name } };
+        if (perm.toolsIgnore) {
+          entry.$['tools:ignore'] = perm.toolsIgnore;
+        }
+        manifest['uses-permission'].push(entry);
       }
     }
 
-    // Allow querying guarded app packages on Android 11+
     manifest.queries = manifest.queries || [];
     const guardedPkgs = [
       'com.instagram.android',
       'com.google.android.youtube',
       'com.zhiliaoapp.musically',
+      'com.ss.android.ugc.trill',
       'com.reddit.frontpage',
       'com.twitter.android',
     ];
@@ -462,28 +517,21 @@ const withNirvanaBlocker = (config) => {
     if (application) {
       application.service = application.service || [];
       const hasService = application.service.some(
-        (s) => s.$?.['android:name'] === '.NirvanaAccessibilityService'
+        (s) => s.$?.['android:name'] === '.NirvanaMonitorService'
       );
       if (!hasService) {
         application.service.push({
           $: {
-            'android:name': '.NirvanaAccessibilityService',
-            'android:label': 'Nirvana Gatekeeper',
-            'android:permission': 'android.permission.BIND_ACCESSIBILITY_SERVICE',
-            'android:exported': 'true',
+            'android:name': '.NirvanaMonitorService',
+            'android:enabled': 'true',
+            'android:exported': 'false',
+            'android:foregroundServiceType': 'specialUse',
           },
-          'intent-filter': [
-            {
-              action: [
-                { $: { 'android:name': 'android.accessibilityservice.AccessibilityService' } },
-              ],
-            },
-          ],
-          'meta-data': [
+          property: [
             {
               $: {
-                'android:name': 'android.accessibilityservice',
-                'android:resource': '@xml/nirvana_accessibility_config',
+                'android:name': 'android.app.PROPERTY_SPECIAL_APP_USE_SUBTYPE',
+                'android:value': 'Monitors only user-selected guarded apps for mindful limits.',
               },
             },
           ],
@@ -494,22 +542,7 @@ const withNirvanaBlocker = (config) => {
     return cfg;
   });
 
-  // 2. Add Accessibility description string
-  config = withStringsXml(config, (cfg) => {
-    cfg.modResults.resources.string = cfg.modResults.resources.string || [];
-    const exists = cfg.modResults.resources.string.some(
-      (s) => s.$?.name === 'nirvana_accessibility_description'
-    );
-    if (!exists) {
-      cfg.modResults.resources.string.push({
-        $: { name: 'nirvana_accessibility_description' },
-        _: 'Detects when guarded apps open, or when Instagram Reels / YouTube Shorts appear, so Nirvana can show your mindful breath pause or lockout screen. Nirvana only checks screen element names to spot those feeds; it does not read or store your content.',
-      });
-    }
-    return cfg;
-  });
-
-  // 3. Register NirvanaBlockerPackage in MainApplication.kt
+  // 2. Register NirvanaBlockerPackage in MainApplication.kt
   config = withMainApplication(config, (cfg) => {
     let contents = cfg.modResults.contents;
     if (!contents.includes('NirvanaBlockerPackage')) {
@@ -522,31 +555,24 @@ const withNirvanaBlocker = (config) => {
     return cfg;
   });
 
-  // 4. Write Kotlin files and accessibility XML
+  // 3. Write Kotlin files
   config = withDangerousMod(config, [
     'android',
     async (cfg) => {
       const projectRoot = cfg.modRequest.platformProjectRoot;
       const pkgPath = androidPackage.replace(/\./g, path.sep);
       const javaDir = path.join(projectRoot, 'app', 'src', 'main', 'java', pkgPath);
-      const xmlDir = path.join(projectRoot, 'app', 'src', 'main', 'res', 'xml');
 
       ensureDir(javaDir);
-      ensureDir(xmlDir);
 
-      fs.writeFileSync(
-        path.join(xmlDir, 'nirvana_accessibility_config.xml'),
-        ACCESSIBILITY_XML,
-        'utf8'
-      );
       fs.writeFileSync(
         path.join(javaDir, 'NirvanaBlockerStore.kt'),
         getBlockerStoreKt(androidPackage),
         'utf8'
       );
       fs.writeFileSync(
-        path.join(javaDir, 'NirvanaAccessibilityService.kt'),
-        getAccessibilityServiceKt(androidPackage),
+        path.join(javaDir, 'NirvanaMonitorService.kt'),
+        getMonitorServiceKt(androidPackage),
         'utf8'
       );
       fs.writeFileSync(

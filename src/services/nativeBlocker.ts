@@ -17,6 +17,7 @@ interface NirvanaBlockerNative {
   goHome(): void;
   openApp(packageName: string): Promise<boolean>;
   consumePendingEvent(): Promise<NativePendingEvent | null>;
+  updateStreakWidget?(payloadJson: string): void;
 }
 
 const NativeBlocker: NirvanaBlockerNative | undefined =
@@ -90,5 +91,12 @@ export const nativeBlocker = {
   async consumePendingEvent(): Promise<NativePendingEvent | null> {
     if (!NativeBlocker) return null;
     return NativeBlocker.consumePendingEvent();
+  },
+
+  updateStreakWidget(payload: {
+    todayCreationMins: number;
+    hobbies: { name: string; colorHex: string; streak: number; todayMins: number }[];
+  }): void {
+    NativeBlocker?.updateStreakWidget?.(JSON.stringify(payload));
   },
 };

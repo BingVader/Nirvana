@@ -24,9 +24,9 @@ import {
   HobbyIconKey,
   TabId,
 } from './src/types';
-import { COLORS } from './src/theme';
+import { COLORS, getHobbyTheme } from './src/theme';
 import { generatePastConsumptionHistory } from './src/data/initialData';
-import { getTodayKey } from './src/utils/dateUtils';
+import { calculateStreak, getTodayKey } from './src/utils/dateUtils';
 import {
   AuthUser,
   api,
@@ -47,6 +47,7 @@ import { GatekeeperOverlay } from './src/components/GatekeeperOverlay';
 import { FocusTimerModal } from './src/components/FocusTimerModal';
 import { QuickLogModal } from './src/components/QuickLogModal';
 import { AddHobbyModal } from './src/components/AddHobbyModal';
+import { ReelsFreeInstagramModal } from './src/components/ReelsFreeInstagramModal';
 import { InstalledDeviceApp } from './src/services/installedApps';
 
 const TABS: {
@@ -89,6 +90,7 @@ export default function App() {
   const [focusTimer, setFocusTimer] = useState<FocusTimerState | null>(null);
   const [quickLogHobbyId, setQuickLogHobbyId] = useState<string | null>(null);
   const [isAddHobbyOpen, setIsAddHobbyOpen] = useState<boolean>(false);
+  const [reelsFreeIgOpen, setReelsFreeIgOpen] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [nativeStatus, setNativeStatus] = useState({
     supported: nativeBlocker.isSupported(),
@@ -140,11 +142,16 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toastMessage]);
 
-  // Sync guarded Android packages to native AccessibilityService
+  // Sync guarded Android packages to native UsageStats monitor (skip whole-app lock when Instagram is in reels_only mode)
   useEffect(() => {
     if (!nativeBlocker.isSupported()) return;
     const pkgs = guardedApps
-      .filter((a) => a.isGuarded)
+      .filter((a) => {
+        if (!a.isGuarded) return false;
+        const isInsta = a.id === 'instagram' || a.packageName === 'com.instagram.android';
+        if (isInsta && a.instagramBlockScope === 'reels_only') return false;
+        return true;
+      })
       .map((a) => a.packageName || APP_PACKAGE_MAP[a.id])
       .filter((p): p is string => Boolean(p));
     nativeBlocker.syncGuardedPackages(pkgs);
@@ -159,6 +166,25 @@ export default function App() {
     }
     nativeBlocker.syncPackageScopes(scopes);
   }, [guardedApps]);
+
+  // Sync hobby streaks to native Android Home Screen Widget
+  useEffect(() => {
+    if (!nativeBlocker.isSupported()) return;
+    const widgetHobbies = hobbies
+      .filter((h) => !h.isArchived)
+      .slice(0, 4)
+      .map((h) => ({
+        name: h.name,
+        colorHex: getHobbyTheme(h.color).light,
+        streak: calculateStreak(h.activity),
+        todayMins: h.activity[todayKey] ?? 0,
+      }));
+    const totalToday = hobbies.reduce((sum, h) => sum + (h.activity[todayKey] ?? 0), 0);
+    nativeBlocker.updateStreakWidget({
+      todayCreationMins: totalToday,
+      hobbies: widgetHobbies,
+    });
+  }, [hobbies, todayKey]);
 
   // Check native permissions & pending intercept/expiry events on foreground
   useEffect(() => {
@@ -400,7 +426,11 @@ export default function App() {
 
   const handleStartMiniSession = (appId: string, durationMins: number) => {
     const maxAvail = getAvailableMinsForApp(appId);
-    const capped = Math.max(1, Math.min(maxAvail, durationMins));
+    if (maxAvail <= 0) {
+      setGatekeeperOverlay({ stage: 'lockout', appId });
+      return;
+    }
+    const capped = Math.min(maxAvail, Math.max(1, Math.floor(durationMins)));
 
     setGuardedApps((prev) =>
       prev.map((a) =>
@@ -691,6 +721,7 @@ export default function App() {
             nativeStatus={nativeStatus}
             onOpenAccessibility={() => nativeBlocker.openAccessibilitySettings()}
             onOpenOverlay={() => nativeBlocker.openOverlaySettings()}
+            onOpenReelsFreeInstagram={() => setReelsFreeIgOpen(true)}
           />
         )}
 
@@ -801,6 +832,11 @@ export default function App() {
         isOpen={isAddHobbyOpen}
         onAdd={handleAddHobby}
         onClose={() => setIsAddHobbyOpen(false)}
+      />
+
+      <ReelsFreeInstagramModal
+        visible={reelsFreeIgOpen}
+        onClose={() => setReelsFreeIgOpen(false)}
       />
     </SafeAreaView>
   );

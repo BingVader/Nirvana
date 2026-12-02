@@ -29,6 +29,7 @@ interface GuardTabProps {
   };
   onOpenAccessibility?: () => void;
   onOpenOverlay?: () => void;
+  onOpenReelsFreeInstagram?: () => void;
 }
 
 const BREATH_PILLS = [3, 5, 10, 15, 30];
@@ -51,6 +52,7 @@ export const GuardTab: React.FC<GuardTabProps> = ({
   nativeStatus,
   onOpenAccessibility,
   onOpenOverlay,
+  onOpenReelsFreeInstagram,
 }) => {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [deviceApps, setDeviceApps] = useState<InstalledDeviceApp[]>([]);
@@ -130,7 +132,7 @@ export const GuardTab: React.FC<GuardTabProps> = ({
         ) : (
           <View style={{ gap: 8 }}>
             <View style={styles.rowBetween}>
-              <Text style={styles.metaText}>1. Accessibility Service (detects guarded apps)</Text>
+              <Text style={styles.metaText}>1. Usage Access (payment-app safe)</Text>
               <Pressable
                 onPress={onOpenAccessibility}
                 style={[
@@ -413,10 +415,30 @@ export const GuardTab: React.FC<GuardTabProps> = ({
               <View style={styles.capBox}>
                 <View style={styles.rowBetween}>
                   <Text style={styles.metaText}>Daily Allowance</Text>
-                  <Text style={styles.capValue}>{app.dailyCapMins}m</Text>
+                  <View style={styles.rowGap6}>
+                    <Pressable
+                      onPress={() => onUpdateAppCap(app.id, 0)}
+                      style={[
+                        styles.blockPill,
+                        app.dailyCapMins === 0 && styles.blockPillActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.blockPillText,
+                          app.dailyCapMins === 0 && { color: '#FCD34D' },
+                        ]}
+                      >
+                        0m Block
+                      </Text>
+                    </Pressable>
+                    <Text style={styles.capValue}>
+                      {app.dailyCapMins === 0 ? 'Blocked' : `${app.dailyCapMins}m`}
+                    </Text>
+                  </View>
                 </View>
                 <RangeControl
-                  min={5}
+                  min={0}
                   max={120}
                   step={5}
                   value={app.dailyCapMins}
@@ -444,10 +466,21 @@ export const GuardTab: React.FC<GuardTabProps> = ({
                     })}
                   </View>
                   <Text style={styles.scopeNote}>
-                    {current === 'reels_only'
-                      ? `The app opens normally. When ${shortName} appears, Nirvana backs you out and shows the gate.`
-                      : 'Every launch of the app goes through the gate.'}
+                    {isInsta && current === 'reels_only'
+                      ? 'Use Reels-Free Instagram inside Nirvana: keeps Home, Stories, Profile & Messages while hiding Reels (zero payment-app issues).'
+                      : current === 'reels_only'
+                        ? `The app opens normally. When ${shortName} appears, Nirvana backs you out and shows the gate.`
+                        : 'Every launch of the app goes through the gate.'}
                   </Text>
+                  {isInsta && onOpenReelsFreeInstagram && (
+                    <Pressable
+                      onPress={onOpenReelsFreeInstagram}
+                      style={styles.reelsFreeBtn}
+                    >
+                      <Ionicons name="shield-checkmark-outline" size={15} color="#020617" />
+                      <Text style={styles.reelsFreeBtnText}>Open Reels-Free Instagram</Text>
+                    </Pressable>
+                  )}
                 </View>
               );
             })()}
@@ -640,4 +673,28 @@ const styles = StyleSheet.create({
     borderColor: COLORS.emeraldBorder,
   },
   permBtnText: { fontSize: 11, fontWeight: '700', color: '#FCD34D' },
+  blockPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: '#1E293B',
+    borderWidth: 1,
+    borderColor: '#334155',
+  },
+  blockPillActive: {
+    backgroundColor: COLORS.amberBg,
+    borderColor: COLORS.amberBorder,
+  },
+  blockPillText: { fontSize: 10, fontWeight: '700', color: COLORS.textMuted },
+  reelsFreeBtn: {
+    marginTop: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    borderRadius: 11,
+    backgroundColor: COLORS.emerald,
+  },
+  reelsFreeBtnText: { fontSize: 12, fontWeight: '700', color: '#020617' },
 });

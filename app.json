@@ -25,7 +25,8 @@
     "plugins": [
       "expo-status-bar",
       "./plugins/with-installed-apps",
-      "./plugins/withNirvanaBlocker"
+      "./plugins/withNirvanaBlocker",
+      "./plugins/withNirvanaWidget"
     ],
     "extra": {
       "eas": {
