@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -78,7 +79,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       >
         <View style={styles.brandWrap}>
           <View style={styles.logoCircle}>
-            <Ionicons name="leaf" size={28} color={COLORS.emeraldLight} />
+            <Image source={require('../../assets/icon.png')} style={styles.logoImage} />
           </View>
           <Text style={styles.eyebrow}>NIRVANA</Text>
           <Text style={styles.title}>Create before you consume</Text>
@@ -198,10 +199,12 @@ const styles = StyleSheet.create({
     gap: 18,
   },
   brandWrap: { alignItems: 'center', gap: 6 },
+  logoImage: { width: 60, height: 60 },
   logoCircle: {
     width: 60,
     height: 60,
     borderRadius: 20,
+    overflow: 'hidden',
     backgroundColor: COLORS.emeraldBg,
     borderWidth: 1,
     borderColor: COLORS.emeraldBorder,

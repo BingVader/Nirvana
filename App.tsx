@@ -146,6 +146,16 @@ export default function App() {
       .map((a) => a.packageName || APP_PACKAGE_MAP[a.id])
       .filter((p): p is string => Boolean(p));
     nativeBlocker.syncGuardedPackages(pkgs);
+
+    // "reels_only" = short-form feed only (Instagram Reels / YouTube Shorts)
+    const scopes: Record<string, 'whole_app' | 'short_form_only'> = {};
+    for (const a of guardedApps) {
+      const pkg = a.packageName || APP_PACKAGE_MAP[a.id];
+      if (pkg && a.isGuarded && a.instagramBlockScope === 'reels_only') {
+        scopes[pkg] = 'short_form_only';
+      }
+    }
+    nativeBlocker.syncPackageScopes(scopes);
   }, [guardedApps]);
 
   // Check native permissions & pending intercept/expiry events on foreground
@@ -188,7 +198,14 @@ export default function App() {
         checkNativeState();
       }
     });
-    return () => sub.remove();
+    // Intercepts can arrive while Nirvana is already foregrounded (no AppState change).
+    const poll = setInterval(() => {
+      if (AppState.currentState === 'active') checkNativeState();
+    }, 1500);
+    return () => {
+      sub.remove();
+      clearInterval(poll);
+    };
   }, [guardedApps, breathDurationSecs, activeMiniSession]);
 
   const handleAuthenticated = async (token: string, user: AuthUser) => {
@@ -348,7 +365,7 @@ export default function App() {
     return () => clearInterval(timer);
   }, [focusTimer?.isRunning]);
 
-  const handleSimulateLaunch = (appId: string) => {
+  const handleCheckIn = (appId: string) => {
     const app = guardedApps.find((a) => a.id === appId);
     if (!app) return;
     if (!app.isGuarded) {
@@ -637,7 +654,6 @@ export default function App() {
                 api.updateGuardedApp(authToken, appId, { dailyCapMins: newCap }).catch(() => {});
               }
             }}
-            onSimulateLaunch={handleSimulateLaunch}
             onAddInstalledApp={handleAddInstalledApp}
             onUpdateInstagramScope={(appId, scope) => {
               setGuardedApps((prev) => prev.map((app) => app.id === appId ? { ...app, instagramBlockScope: scope } : app));
@@ -700,8 +716,14 @@ export default function App() {
         hobbies={activeHobbies}
         activeMiniSession={activeMiniSession}
         onCancelToNirvana={() => {
+          const pkg = overlayApp?.packageName || (overlayApp ? APP_PACKAGE_MAP[overlayApp.id] : undefined);
+          if (activeMiniSession && pkg) nativeBlocker.clearMiniSession(pkg);
           setActiveMiniSession(null);
           setGatekeeperOverlay(null);
+          // Don't leave the guarded app sitting behind Nirvana.
+          if (nativeBlocker.isSupported() && gatekeeperOverlay?.stage !== 'expired') {
+            nativeBlocker.goHome();
+          }
         }}
         onStartMiniSession={handleStartMiniSession}
         onRedirectToTimer={handleStartFocusTimer}
@@ -710,7 +732,7 @@ export default function App() {
           setQuickLogHobbyId(hobbyId);
         }}
         onFastForwardMiniSession={handleFastForwardMiniSession}
-        onReCheckIn={handleSimulateLaunch}
+        onReCheckIn={handleCheckIn}
       />
 
       <FocusTimerModal

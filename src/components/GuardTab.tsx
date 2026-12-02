@@ -17,7 +17,6 @@ interface GuardTabProps {
   guardedApps: GuardedApp[];
   onToggleAppGuard: (appId: string) => void;
   onUpdateAppCap: (appId: string, newCap: number) => void;
-  onSimulateLaunch: (appId: string) => void;
   onAddInstalledApp: (app: InstalledDeviceApp) => Promise<void>;
   onUpdateInstagramScope: (appId: string, scope: 'whole_app' | 'reels_only') => void;
   nativeStatus?: {
@@ -42,7 +41,6 @@ export const GuardTab: React.FC<GuardTabProps> = ({
   guardedApps,
   onToggleAppGuard,
   onUpdateAppCap,
-  onSimulateLaunch,
   onAddInstalledApp,
   onUpdateInstagramScope,
   nativeStatus,
@@ -402,45 +400,33 @@ export const GuardTab: React.FC<GuardTabProps> = ({
               </View>
             )}
 
-            {(app.id === 'instagram' || app.packageName === 'com.instagram.android') && (
-              <View style={styles.instagramScopeBox}>
-                <Text style={styles.metaText}>Instagram restriction scope</Text>
-                <View style={styles.scopeRow}>
-                  {(['reels_only', 'whole_app'] as const).map((scope) => {
-                    const selected = (app.instagramBlockScope || 'whole_app') === scope;
-                    return (
-                      <Pressable key={scope} onPress={() => onUpdateInstagramScope(app.id, scope)} style={[styles.scopeButton, selected && styles.scopeButtonActive]}>
-                        <Text style={[styles.scopeButtonText, selected && styles.scopeButtonTextActive]}>{scope === 'reels_only' ? 'Reels only' : 'Whole app'}</Text>
-                      </Pressable>
-                    );
-                  })}
+            {(app.packageName === 'com.instagram.android' || app.id === 'instagram' ||
+              app.packageName === 'com.google.android.youtube' || app.id === 'youtube') && (() => {
+              const isInsta = app.packageName === 'com.instagram.android' || app.id === 'instagram';
+              const shortName = isInsta ? 'Reels' : 'Shorts';
+              const current = app.instagramBlockScope || 'whole_app';
+              return (
+                <View style={styles.instagramScopeBox}>
+                  <Text style={styles.metaText}>{isInsta ? 'Instagram' : 'YouTube'} restriction scope</Text>
+                  <View style={styles.scopeRow}>
+                    {(['reels_only', 'whole_app'] as const).map((scope) => {
+                      const selected = current === scope;
+                      return (
+                        <Pressable key={scope} onPress={() => onUpdateInstagramScope(app.id, scope)} style={[styles.scopeButton, selected && styles.scopeButtonActive]}>
+                          <Text style={[styles.scopeButtonText, selected && styles.scopeButtonTextActive]}>{scope === 'reels_only' ? `${shortName} only` : 'Whole app'}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  <Text style={styles.scopeNote}>
+                    {current === 'reels_only'
+                      ? `The app opens normally. When ${shortName} appears, Nirvana backs you out and shows the gate.`
+                      : 'Every launch of the app goes through the gate.'}
+                  </Text>
                 </View>
-                <Text style={styles.scopeNote}>Scope selection is saved as a preference. Blocking content inside Instagram needs additional OS-level integration.</Text>
-              </View>
-            )}
+              );
+            })()}
 
-            <Pressable
-              onPress={() => onSimulateLaunch(app.id)}
-              style={[styles.simBtn, !app.isGuarded && styles.simBtnMuted]}
-            >
-              <Ionicons
-                name={app.isGuarded ? 'shield-outline' : 'play-outline'}
-                size={14}
-                color={app.isGuarded ? COLORS.amberLight : COLORS.textMuted}
-              />
-              <Text
-                style={[
-                  styles.simBtnText,
-                  !app.isGuarded && { color: COLORS.textMuted },
-                ]}
-              >
-                {app.isGuarded
-                  ? nativeStatus?.supported
-                    ? 'Test Guard Flow'
-                    : 'Simulate App Launch'
-                  : 'Launch (Unguarded)'}
-              </Text>
-            </Pressable>
           </View>
         );
       })}

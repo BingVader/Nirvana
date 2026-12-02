@@ -11,8 +11,10 @@ interface NirvanaBlockerNative {
   openAccessibilitySettings(): void;
   openOverlaySettings(): void;
   syncGuardedPackages(packages: string[]): void;
+  syncPackageScopes(scopesJson: string): void;
   startMiniSession(packageName: string, durationSeconds: number): void;
   clearMiniSession(packageName: string): void;
+  goHome(): void;
   openApp(packageName: string): Promise<boolean>;
   consumePendingEvent(): Promise<NativePendingEvent | null>;
 }
@@ -64,12 +66,20 @@ export const nativeBlocker = {
     NativeBlocker?.syncGuardedPackages(packages);
   },
 
+  syncPackageScopes(scopes: Record<string, 'whole_app' | 'short_form_only'>): void {
+    NativeBlocker?.syncPackageScopes(JSON.stringify(scopes));
+  },
+
   startMiniSession(packageName: string, durationSeconds: number): void {
     NativeBlocker?.startMiniSession(packageName, durationSeconds);
   },
 
   clearMiniSession(packageName: string): void {
     NativeBlocker?.clearMiniSession(packageName);
+  },
+
+  goHome(): void {
+    NativeBlocker?.goHome();
   },
 
   async openApp(packageName: string): Promise<boolean> {

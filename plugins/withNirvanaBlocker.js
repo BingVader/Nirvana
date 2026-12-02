@@ -21,6 +21,7 @@ object NirvanaBlockerStore {
     private const val PREFS_NAME = "nirvana_blocker_prefs"
     private const val KEY_GUARDED_PACKAGES = "guarded_packages"
     private const val KEY_ALLOWANCES = "active_allowances"
+    private const val KEY_SCOPES = "package_scopes"
     private const val KEY_PENDING_TYPE = "pending_type"
     private const val KEY_PENDING_PKG = "pending_pkg"
     private const val KEY_LAST_INTERCEPT_PKG = "last_intercept_pkg"
@@ -44,6 +45,19 @@ object NirvanaBlockerStore {
     fun setGuardedPackages(context: Context, packages: Set<String>) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putStringSet(KEY_GUARDED_PACKAGES, packages).apply()
+    }
+
+    // scope: "whole_app" (default) or "short_form_only" (Instagram Reels / YouTube Shorts)
+    fun setPackageScopes(context: Context, scopesJson: String) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_SCOPES, scopesJson).apply()
+    }
+
+    fun isShortFormOnly(context: Context, packageName: String): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_SCOPES, "{}") ?: "{}"
+        val json = try { JSONObject(raw) } catch (_: Exception) { return false }
+        return json.optString(packageName, "whole_app") == "short_form_only"
     }
 
     fun setMiniSessionExpiry(context: Context, packageName: String, expiryMs: Long) {
@@ -119,14 +133,34 @@ function getAccessibilityServiceKt(pkg) {
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 
 class NirvanaAccessibilityService : AccessibilityService() {
 
+    private val handler = Handler(Looper.getMainLooper())
+    private var lastScanAt = 0L
+
+    // View-id fragments that only exist while the short-form player is on screen.
+    // These are app-internal ids and can change between app versions.
+    private val shortFormIds = mapOf(
+        "com.instagram.android" to listOf(
+            "clips_viewer_view_pager", "clips_viewer_fragment", "clips_swipe_refresh_container",
+            "root_clips_layout", "clips_video_container", "clips_viewer_clip_item"
+        ),
+        "com.google.android.youtube" to listOf(
+            "reel_player_page_container", "reel_recycler", "reel_watch_fragment_root",
+            "shorts_player", "reel_player_underlay", "shorts_container"
+        )
+    )
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            return
-        }
+        if (event == null) return
+        val type = event.eventType
+        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
 
         val pkgName = event.packageName?.toString() ?: return
         if (pkgName == applicationContext.packageName) return
@@ -135,16 +169,45 @@ class NirvanaAccessibilityService : AccessibilityService() {
         val guarded = NirvanaBlockerStore.getGuardedPackages(this)
         if (!guarded.contains(pkgName)) return
 
-        if (NirvanaBlockerStore.isMiniSessionActive(this, pkgName)) {
+        if (NirvanaBlockerStore.isMiniSessionActive(this, pkgName)) return
+
+        if (NirvanaBlockerStore.isShortFormOnly(this, pkgName) && shortFormIds.containsKey(pkgName)) {
+            handleShortFormScope(pkgName)
             return
         }
 
-        if (NirvanaBlockerStore.shouldThrottleIntercept(this, pkgName)) {
-            return
-        }
+        // Whole-app scope: only react to a window actually opening.
+        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        if (NirvanaBlockerStore.shouldThrottleIntercept(this, pkgName)) return
+        bringNirvanaToFront(pkgName)
+    }
 
+    private fun handleShortFormScope(pkgName: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastScanAt < 300L) return
+        lastScanAt = now
+
+        val root = rootInActiveWindow ?: return
+        if (root.packageName?.toString() != pkgName) return
+        if (!isShortFormVisible(root, pkgName)) return
+        if (NirvanaBlockerStore.shouldThrottleIntercept(this, pkgName)) return
+
+        // Leave the short-form player first, then show the gate on top.
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        handler.postDelayed({ bringNirvanaToFront(pkgName) }, 350L)
+    }
+
+    private fun isShortFormVisible(root: AccessibilityNodeInfo, pkgName: String): Boolean {
+        val ids = shortFormIds[pkgName] ?: return false
+        for (frag in ids) {
+            val hits = root.findAccessibilityNodeInfosByViewId("$pkgName:id/$frag")
+            if (hits != null && hits.any { it.isVisibleToUser }) return true
+        }
+        return false
+    }
+
+    private fun bringNirvanaToFront(pkgName: String) {
         NirvanaBlockerStore.setPendingEvent(this, "intercept", pkgName)
-
         val launchIntent = packageManager.getLaunchIntentForPackage(applicationContext.packageName)
         if (launchIntent != null) {
             launchIntent.addFlags(
@@ -256,6 +319,11 @@ class NirvanaBlockerModule(private val reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun syncPackageScopes(scopesJson: String) {
+        NirvanaBlockerStore.setPackageScopes(reactContext, scopesJson)
+    }
+
+    @ReactMethod
     fun startMiniSession(packageName: String, durationSeconds: Int) {
         val expiry = System.currentTimeMillis() + (durationSeconds.toLong() * 1000L)
         NirvanaBlockerStore.setMiniSessionExpiry(reactContext, packageName, expiry)
@@ -282,6 +350,15 @@ class NirvanaBlockerModule(private val reactContext: ReactApplicationContext) :
     fun clearMiniSession(packageName: String) {
         expiryRunnable?.let { handler.removeCallbacks(it) }
         NirvanaBlockerStore.clearMiniSession(reactContext, packageName)
+    }
+
+    @ReactMethod
+    fun goHome() {
+        val intent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_HOME)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        reactContext.startActivity(intent)
     }
 
     @ReactMethod
@@ -339,10 +416,10 @@ class NirvanaBlockerPackage : ReactPackage {
 
 const ACCESSIBILITY_XML = `<?xml version="1.0" encoding="utf-8"?>
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
-    android:accessibilityFlags="flagDefault"
-    android:canRetrieveWindowContent="false"
+    android:accessibilityFlags="flagDefault|flagReportViewIds"
+    android:canRetrieveWindowContent="true"
     android:description="@string/nirvana_accessibility_description"
     android:notificationTimeout="100" />
 `;
@@ -426,7 +503,7 @@ const withNirvanaBlocker = (config) => {
     if (!exists) {
       cfg.modResults.resources.string.push({
         $: { name: 'nirvana_accessibility_description' },
-        _: 'Detects when guarded apps open so Nirvana can show your mindful breath pause or lockout screen.',
+        _: 'Detects when guarded apps open, or when Instagram Reels / YouTube Shorts appear, so Nirvana can show your mindful breath pause or lockout screen. Nirvana only checks screen element names to spot those feeds; it does not read or store your content.',
       });
     }
     return cfg;
