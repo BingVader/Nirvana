@@ -182,6 +182,7 @@ app.get('/api/state', requireAuth, async (req, res) => {
         accessMode: user.accessMode,
         acquiredBankMins: user.acquiredBankMins,
         conversionRatio: user.conversionRatio,
+        breathPauseEnabled: Boolean(user.breathPauseEnabled),
         breathDurationSecs: user.breathDurationSecs,
       },
       hobbies,
@@ -196,11 +197,12 @@ app.get('/api/state', requireAuth, async (req, res) => {
 
 app.patch('/api/settings', requireAuth, async (req, res) => {
   try {
-    const { accessMode, acquiredBankMins, conversionRatio, breathDurationSecs } = req.body || {};
+    const { accessMode, acquiredBankMins, conversionRatio, breathPauseEnabled, breathDurationSecs } = req.body || {};
     const update = {};
     if (accessMode !== undefined) update.accessMode = accessMode;
     if (acquiredBankMins !== undefined) update.acquiredBankMins = acquiredBankMins;
     if (conversionRatio !== undefined) update.conversionRatio = conversionRatio;
+    if (breathPauseEnabled !== undefined) update.breathPauseEnabled = breathPauseEnabled;
     if (breathDurationSecs !== undefined) update.breathDurationSecs = breathDurationSecs;
 
     const user = await User.findByIdAndUpdate(req.userId, update, { new: true });
@@ -210,6 +212,7 @@ app.patch('/api/settings', requireAuth, async (req, res) => {
       accessMode: user.accessMode,
       acquiredBankMins: user.acquiredBankMins,
       conversionRatio: user.conversionRatio,
+      breathPauseEnabled: Boolean(user.breathPauseEnabled),
       breathDurationSecs: user.breathDurationSecs,
     });
   } catch (err) {

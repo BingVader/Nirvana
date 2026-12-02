@@ -80,6 +80,7 @@ export default function App() {
   const [accessMode, setAccessMode] = useState<AccessMode>('daily_cap');
   const [acquiredBankMins, setAcquiredBankMins] = useState<number>(0);
   const [conversionRatio, setConversionRatio] = useState<number>(2);
+  const [breathPauseEnabled, setBreathPauseEnabled] = useState<boolean>(false);
   const [breathDurationSecs, setBreathDurationSecs] = useState<number>(5);
 
   // Interactive Overlays & Modals
@@ -102,6 +103,7 @@ export default function App() {
     setAccessMode(data.settings.accessMode);
     setAcquiredBankMins(data.settings.acquiredBankMins);
     setConversionRatio(data.settings.conversionRatio);
+    setBreathPauseEnabled(Boolean(data.settings.breathPauseEnabled));
     setBreathDurationSecs(data.settings.breathDurationSecs);
     setHobbies(data.hobbies);
     setGuardedApps(data.guardedApps);
@@ -160,7 +162,7 @@ export default function App() {
 
   // Check native permissions & pending intercept/expiry events on foreground
   useEffect(() => {
-    if (!nativeBlocker.isSupported()) return;
+    if (booting || !nativeBlocker.isSupported()) return;
 
     const checkNativeState = async () => {
       const status = await nativeBlocker.getPermissionStatus();
@@ -176,12 +178,20 @@ export default function App() {
       if (!appId) return;
 
       if (pending.type === 'intercept') {
-        setGatekeeperOverlay({
-          stage: 'breathing',
-          appId,
-          secondsLeft: breathDurationSecs,
-          totalSeconds: breathDurationSecs,
-        });
+        if (breathPauseEnabled) {
+          setGatekeeperOverlay({
+            stage: 'breathing',
+            appId,
+            secondsLeft: breathDurationSecs,
+            totalSeconds: breathDurationSecs,
+          });
+        } else {
+          const available = getAvailableMinsForApp(appId);
+          setGatekeeperOverlay({
+            stage: available > 0 ? 'decision' : 'lockout',
+            appId,
+          });
+        }
       } else if (pending.type === 'expired') {
         setActiveMiniSession(null);
         setGatekeeperOverlay({
@@ -206,7 +216,7 @@ export default function App() {
       sub.remove();
       clearInterval(poll);
     };
-  }, [guardedApps, breathDurationSecs, activeMiniSession]);
+  }, [booting, guardedApps, breathPauseEnabled, breathDurationSecs, activeMiniSession, accessMode, acquiredBankMins]);
 
   const handleAuthenticated = async (token: string, user: AuthUser) => {
     await setStoredToken(token);
@@ -372,12 +382,20 @@ export default function App() {
       setToastMessage(`${app.name} is unguarded — launched freely`);
       return;
     }
-    setGatekeeperOverlay({
-      stage: 'breathing',
-      appId,
-      secondsLeft: breathDurationSecs,
-      totalSeconds: breathDurationSecs,
-    });
+    if (breathPauseEnabled) {
+      setGatekeeperOverlay({
+        stage: 'breathing',
+        appId,
+        secondsLeft: breathDurationSecs,
+        totalSeconds: breathDurationSecs,
+      });
+    } else {
+      const available = getAvailableMinsForApp(appId);
+      setGatekeeperOverlay({
+        stage: available > 0 ? 'decision' : 'lockout',
+        appId,
+      });
+    }
   };
 
   const handleStartMiniSession = (appId: string, durationMins: number) => {
@@ -481,7 +499,13 @@ export default function App() {
   };
 
   const handleAddInstalledApp = async (deviceApp: InstalledDeviceApp) => {
-    if (guardedApps.some((app) => (app.packageName || app.id) === deviceApp.packageName)) return;
+    if (
+      guardedApps.some(
+        (app) => (app.packageName || APP_PACKAGE_MAP[app.id] || app.id) === deviceApp.packageName
+      )
+    ) {
+      return;
+    }
     if (authToken) {
       try {
         const created = await api.createGuardedApp(authToken, deviceApp);
@@ -627,6 +651,11 @@ export default function App() {
             onChangeConversionRatio={(ratio) => {
               setConversionRatio(ratio);
               syncSettings({ conversionRatio: ratio });
+            }}
+            breathPauseEnabled={breathPauseEnabled}
+            onToggleBreathPause={(enabled) => {
+              setBreathPauseEnabled(enabled);
+              syncSettings({ breathPauseEnabled: enabled });
             }}
             breathDurationSecs={breathDurationSecs}
             onChangeBreathDuration={(secs) => {

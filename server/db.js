@@ -13,6 +13,7 @@ const userSchema = new mongoose.Schema(
     },
     acquiredBankMins: { type: Number, default: 0 },
     conversionRatio: { type: Number, default: 2 },
+    breathPauseEnabled: { type: Boolean, default: false },
     breathDurationSecs: { type: Number, default: 5 },
   },
   { timestamps: true }

@@ -16,6 +16,7 @@ export interface BackendStateResponse {
     accessMode: AccessMode;
     acquiredBankMins: number;
     conversionRatio: number;
+    breathPauseEnabled: boolean;
     breathDurationSecs: number;
   };
   hobbies: Hobby[];

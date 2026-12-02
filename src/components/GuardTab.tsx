@@ -5,6 +5,7 @@ import { AccessMode, GuardedApp } from '../types';
 import { COLORS } from '../theme';
 import { RangeControl } from './RangeControl';
 import { getInstalledDeviceApps, InstalledDeviceApp } from '../services/installedApps';
+import { APP_PACKAGE_MAP } from '../services/nativeBlocker';
 
 interface GuardTabProps {
   accessMode: AccessMode;
@@ -12,6 +13,8 @@ interface GuardTabProps {
   acquiredBankMins: number;
   conversionRatio: number;
   onChangeConversionRatio: (ratio: number) => void;
+  breathPauseEnabled: boolean;
+  onToggleBreathPause: (enabled: boolean) => void;
   breathDurationSecs: number;
   onChangeBreathDuration: (secs: number) => void;
   guardedApps: GuardedApp[];
@@ -36,6 +39,8 @@ export const GuardTab: React.FC<GuardTabProps> = ({
   acquiredBankMins,
   conversionRatio,
   onChangeConversionRatio,
+  breathPauseEnabled,
+  onToggleBreathPause,
   breathDurationSecs,
   onChangeBreathDuration,
   guardedApps,
@@ -64,7 +69,9 @@ export const GuardTab: React.FC<GuardTabProps> = ({
       setPickerLoading(false);
     }
   };
-  const selectedPackages = new Set(guardedApps.map((app) => app.packageName || app.id));
+  const selectedPackages = new Set(
+    guardedApps.map((app) => app.packageName || APP_PACKAGE_MAP[app.id] || app.id)
+  );
   const matchingApps = deviceApps.filter((app) =>
     `${app.name} ${app.packageName}`.toLowerCase().includes(search.toLowerCase()) &&
     !selectedPackages.has(app.packageName)
@@ -240,47 +247,65 @@ export const GuardTab: React.FC<GuardTabProps> = ({
         )}
       </View>
 
-      {/* Breath Pause Duration Control */}
+      {/* Breath Pause Toggle & Duration Control */}
       <View style={styles.card}>
         <View style={styles.rowBetween}>
           <View style={styles.rowGap6}>
             <Ionicons name="leaf-outline" size={16} color={COLORS.emeraldLight} />
-            <Text style={styles.sectionLabel}>Breath Pause Duration</Text>
+            <Text style={styles.sectionLabel}>Breath Pause</Text>
           </View>
-          <View style={styles.breathBadge}>
-            <Text style={styles.breathBadgeText}>{breathDurationSecs}s</Text>
+          <View style={styles.rowGap6}>
+            {breathPauseEnabled && (
+              <View style={styles.breathBadge}>
+                <Text style={styles.breathBadgeText}>{breathDurationSecs}s</Text>
+              </View>
+            )}
+            <Switch
+              value={breathPauseEnabled}
+              onValueChange={onToggleBreathPause}
+              trackColor={{ false: '#334155', true: COLORS.emerald }}
+              thumbColor="#F8FAFC"
+            />
           </View>
         </View>
 
-        <View style={styles.pillsRow}>
-          {BREATH_PILLS.map((sec) => {
-            const active = breathDurationSecs === sec;
-            return (
-              <Pressable
-                key={sec}
-                onPress={() => onChangeBreathDuration(sec)}
-                style={[styles.pillBtn, active && styles.pillBtnActive]}
-              >
-                <Text style={[styles.pillBtnText, active && { color: '#020617' }]}>
-                  {sec}s
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        {!breathPauseEnabled ? (
+          <Text style={styles.helperText}>
+            Off — guarded apps go straight to your limit or lockout screen.
+          </Text>
+        ) : (
+          <>
+            <View style={styles.pillsRow}>
+              {BREATH_PILLS.map((sec) => {
+                const active = breathDurationSecs === sec;
+                return (
+                  <Pressable
+                    key={sec}
+                    onPress={() => onChangeBreathDuration(sec)}
+                    style={[styles.pillBtn, active && styles.pillBtnActive]}
+                  >
+                    <Text style={[styles.pillBtnText, active && { color: '#020617' }]}>
+                      {sec}s
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
 
-        <RangeControl
-          min={3}
-          max={30}
-          step={1}
-          value={breathDurationSecs}
-          onChange={onChangeBreathDuration}
-        />
+            <RangeControl
+              min={3}
+              max={30}
+              step={1}
+              value={breathDurationSecs}
+              onChange={onChangeBreathDuration}
+            />
 
-        <View style={styles.rowBetween}>
-          <Text style={styles.dimText}>3s (Quick)</Text>
-          <Text style={styles.dimText}>30s (Deep Pause)</Text>
-        </View>
+            <View style={styles.rowBetween}>
+              <Text style={styles.dimText}>3s (Quick)</Text>
+              <Text style={styles.dimText}>30s (Deep Pause)</Text>
+            </View>
+          </>
+        )}
       </View>
 
       {/* Guarded Apps List */}
