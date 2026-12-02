@@ -2,7 +2,7 @@
   "expo": {
     "name": "Nirvana",
     "slug": "nirvana",
-    "version": "0.0.0",
+    "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#0F172A",
@@ -12,10 +12,15 @@
     "android": {
       "package": "com.nirvana.app",
       "versionCode": 1,
-      "backgroundColor": "#0F172A"
+      "backgroundColor": "#0F172A",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#06281F"
+      }
     },
     "web": {
-      "bundler": "metro"
+      "bundler": "metro",
+      "favicon": "./assets/favicon.png"
     },
     "plugins": [
       "expo-status-bar",
@@ -27,6 +32,12 @@
         "projectId": "3769b06d-cc02-4ba8-b563-942d938ba058"
       }
     },
-    "owner": "bingvader"
+    "owner": "bingvader",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#03150F"
+    }
   }
 }
