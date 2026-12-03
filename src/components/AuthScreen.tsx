@@ -51,6 +51,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
   };
 
+  /* Quick Sign In disabled for public release
   const handleDemoLogin = async () => {
     setError(null);
     setLoading(true);
@@ -67,6 +68,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       setLoading(false);
     }
   };
+  */
 
   return (
     <KeyboardAvoidingView
@@ -172,6 +174,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             )}
           </Pressable>
 
+          {/* Quick Sign In disabled for public release
           <Pressable
             onPress={handleDemoLogin}
             disabled={loading}
@@ -180,6 +183,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             <Ionicons name="sparkles-outline" size={15} color={COLORS.amberLight} />
             <Text style={styles.demoBtnText}>Quick Sign In (demo@nirvana.app)</Text>
           </Pressable>
+          */}
         </View>
 
         <Pressable onPress={onContinueOffline} style={styles.offlineBtn}>
