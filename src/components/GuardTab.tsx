@@ -26,9 +26,11 @@ interface GuardTabProps {
     supported: boolean;
     accessibilityEnabled: boolean;
     overlayEnabled: boolean;
+    reelsAccessibilityEnabled?: boolean;
   };
   onOpenAccessibility?: () => void;
   onOpenOverlay?: () => void;
+  onOpenReelsAccessibility?: () => void;
   onOpenReelsFreeInstagram?: () => void;
 }
 
@@ -52,6 +54,7 @@ export const GuardTab: React.FC<GuardTabProps> = ({
   nativeStatus,
   onOpenAccessibility,
   onOpenOverlay,
+  onOpenReelsAccessibility,
   onOpenReelsFreeInstagram,
 }) => {
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -163,6 +166,25 @@ export const GuardTab: React.FC<GuardTabProps> = ({
                   ]}
                 >
                   {nativeStatus.overlayEnabled ? 'Allowed' : 'Allow'}
+                </Text>
+              </Pressable>
+            </View>
+            <View style={styles.rowBetween}>
+              <Text style={styles.metaText}>3. Reels &amp; Shorts Blocker (IG/YT only)</Text>
+              <Pressable
+                onPress={onOpenReelsAccessibility}
+                style={[
+                  styles.permBtn,
+                  nativeStatus.reelsAccessibilityEnabled && styles.permBtnDone,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.permBtnText,
+                    nativeStatus.reelsAccessibilityEnabled && { color: '#6EE7B7' },
+                  ]}
+                >
+                  {nativeStatus.reelsAccessibilityEnabled ? 'Enabled' : 'Enable'}
                 </Text>
               </Pressable>
             </View>

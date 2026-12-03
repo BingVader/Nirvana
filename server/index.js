@@ -274,8 +274,9 @@ app.delete('/api/hobbies/:id', requireAuth, async (req, res) => {
 app.post('/api/hobbies/:id/log', requireAuth, async (req, res) => {
   try {
     const hobbyId = req.params.id;
-    const { dateKey, minutes } = req.body || {};
-    const mins = Math.max(1, Math.floor(Number(minutes) || 0));
+    const { dateKey, minutes, mode = 'add' } = req.body || {};
+    const rawMins = Math.max(0, Math.floor(Number(minutes) || 0));
+    const mins = mode === 'set' ? rawMins : Math.max(1, rawMins);
     const dk = dateKey || formatDateKey(new Date());
 
     const hobby = await Hobby.findOne({ _id: hobbyId, userId: req.userId });
@@ -284,13 +285,23 @@ app.post('/api/hobbies/:id/log', requireAuth, async (req, res) => {
     }
 
     const prevMins = hobby.activity.get(dk) || 0;
-    const nextMins = prevMins + mins;
-    hobby.activity.set(dk, nextMins);
+    const nextMins = mode === 'set' ? mins : prevMins + mins;
+    const deltaMins = nextMins - prevMins;
+
+    if (nextMins <= 0) {
+      hobby.activity.delete(dk);
+    } else {
+      hobby.activity.set(dk, nextMins);
+    }
     await hobby.save();
 
     const user = await User.findById(req.userId);
-    const earned = Math.floor(mins / (user?.conversionRatio || 2));
-    const newBank = (user?.acquiredBankMins || 0) + earned;
+    const ratio = user?.conversionRatio || 2;
+    const earned =
+      deltaMins >= 0
+        ? Math.floor(deltaMins / ratio)
+        : -Math.ceil(Math.abs(deltaMins) / ratio);
+    const newBank = Math.max(0, (user?.acquiredBankMins || 0) + earned);
     if (user) {
       user.acquiredBankMins = newBank;
       await user.save();

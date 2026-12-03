@@ -17,7 +17,7 @@ interface DashboardTabProps {
   todayCreationMins: number;
   todayConsumptionMins: number;
   onStartTimer: (hobbyId: string) => void;
-  onQuickLog: (hobbyId: string) => void;
+  onQuickLog: (hobbyId: string, dateKey?: string) => void;
   onGoToGuard: () => void;
 }
 
@@ -223,6 +223,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               compact
               highlightTodayEmpty={isEmptyToday}
               colorKey={hobby.color}
+              onEditDate={(dk) => onQuickLog(hobby.id, dk)}
             />
           </View>
         );

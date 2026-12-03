@@ -4,6 +4,7 @@ const {
   withAndroidManifest,
   withDangerousMod,
   withMainApplication,
+  withStringsXml,
 } = require('expo/config-plugins');
 
 function ensureDir(dirPath) {
@@ -20,6 +21,8 @@ object NirvanaBlockerStore {
     private const val PREFS_NAME = "nirvana_blocker_prefs"
     private const val KEY_GUARDED_PACKAGES = "guarded_packages"
     private const val KEY_PACKAGE_SCOPES = "package_scopes"
+    private const val KEY_REMAINING_SECS = "remaining_secs"
+    private const val KEY_CONSUMED_SECS = "consumed_secs"
     private const val KEY_ALLOWANCES = "active_allowances"
     private const val KEY_PENDING_TYPE = "pending_type"
     private const val KEY_PENDING_PKG = "pending_pkg"
@@ -49,6 +52,52 @@ object NirvanaBlockerStore {
     fun setPackageScopes(context: Context, scopesJson: String) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putString(KEY_PACKAGE_SCOPES, scopesJson).apply()
+    }
+
+    fun isShortFormBlocked(context: Context, packageName: String): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_PACKAGE_SCOPES, "{}") ?: "{}"
+        val json = try { JSONObject(raw) } catch (_: Exception) { return false }
+        return json.optString(packageName, "") == "short_form_only"
+    }
+
+    fun setRemainingSecondsMap(context: Context, mapJson: String) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_REMAINING_SECS, mapJson).apply()
+    }
+
+    fun getRemainingSeconds(context: Context, packageName: String): Long {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_REMAINING_SECS, "{}") ?: "{}"
+        val json = try { JSONObject(raw) } catch (_: Exception) { return 0L }
+        return json.optLong(packageName, 0L)
+    }
+
+    fun decrementRemainingAndRecordUsage(context: Context, packageName: String, elapsedSecs: Long): Long {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val remRaw = prefs.getString(KEY_REMAINING_SECS, "{}") ?: "{}"
+        val remJson = try { JSONObject(remRaw) } catch (_: Exception) { JSONObject() }
+        val prevRem = remJson.optLong(packageName, 0L)
+        val nextRem = maxOf(0L, prevRem - elapsedSecs)
+        remJson.put(packageName, nextRem)
+
+        val consRaw = prefs.getString(KEY_CONSUMED_SECS, "{}") ?: "{}"
+        val consJson = try { JSONObject(consRaw) } catch (_: Exception) { JSONObject() }
+        val prevCons = consJson.optLong(packageName, 0L)
+        consJson.put(packageName, prevCons + elapsedSecs)
+
+        prefs.edit()
+            .putString(KEY_REMAINING_SECS, remJson.toString())
+            .putString(KEY_CONSUMED_SECS, consJson.toString())
+            .apply()
+        return nextRem
+    }
+
+    fun consumeRecordedUsageJson(context: Context): String {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_CONSUMED_SECS, "{}") ?: "{}"
+        prefs.edit().putString(KEY_CONSUMED_SECS, "{}").apply()
+        return raw
     }
 
     fun setMiniSessionExpiry(context: Context, packageName: String, expiryMs: Long) {
@@ -139,11 +188,13 @@ class NirvanaMonitorService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var lastEventTime = System.currentTimeMillis()
+    private var lastTickAt = System.currentTimeMillis()
+    private var activeForegroundPkg: String? = null
 
     private val pollRunnable = object : Runnable {
         override fun run() {
             checkForegroundApp()
-            handler.postDelayed(this, 600L)
+            handler.postDelayed(this, 1000L)
         }
     }
 
@@ -207,8 +258,10 @@ class NirvanaMonitorService : Service() {
     private fun checkForegroundApp() {
         val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return
         val now = System.currentTimeMillis()
-        val events = usm.queryEvents(lastEventTime - 1000L, now)
-        var latestPkg: String? = null
+        val elapsedSecs = maxOf(1L, (now - lastTickAt) / 1000L)
+        lastTickAt = now
+
+        val events = usm.queryEvents(lastEventTime - 1500L, now)
         val event = UsageEvents.Event()
 
         while (events.hasNextEvent()) {
@@ -220,19 +273,23 @@ class NirvanaMonitorService : Service() {
                 event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
             }
             if (isResume && event.timeStamp >= lastEventTime) {
-                latestPkg = event.packageName
+                activeForegroundPkg = event.packageName
                 lastEventTime = event.timeStamp + 1
             }
         }
 
-        val pkgName = latestPkg ?: return
+        val pkgName = activeForegroundPkg ?: return
         if (pkgName == applicationContext.packageName) return
 
         val guarded = NirvanaBlockerStore.getGuardedPackages(this)
         if (!guarded.contains(pkgName)) return
 
-        if (NirvanaBlockerStore.isMiniSessionActive(this, pkgName)) {
-            return
+        val remaining = NirvanaBlockerStore.getRemainingSeconds(this, pkgName)
+        if (remaining > 0L) {
+            val after = NirvanaBlockerStore.decrementRemainingAndRecordUsage(this, pkgName, elapsedSecs)
+            if (after > 0L) {
+                return
+            }
         }
 
         if (NirvanaBlockerStore.shouldThrottleIntercept(this, pkgName)) {
@@ -259,6 +316,7 @@ function getBlockerModuleKt(pkg) {
   return `package ${pkg}
 
 import android.app.AppOpsManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -267,6 +325,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.provider.Settings
+import android.text.TextUtils
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -373,6 +432,16 @@ class NirvanaBlockerModule(private val reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun syncRemainingSeconds(mapJson: String) {
+        NirvanaBlockerStore.setRemainingSecondsMap(reactContext, mapJson)
+    }
+
+    @ReactMethod
+    fun consumeRecordedUsage(promise: Promise) {
+        promise.resolve(NirvanaBlockerStore.consumeRecordedUsageJson(reactContext))
+    }
+
+    @ReactMethod
     fun startMiniSession(packageName: String, durationSeconds: Int) {
         val expiry = System.currentTimeMillis() + (durationSeconds.toLong() * 1000L)
         NirvanaBlockerStore.setMiniSessionExpiry(reactContext, packageName, expiry)
@@ -448,9 +517,127 @@ class NirvanaBlockerModule(private val reactContext: ReactApplicationContext) :
             // Widget provider may not be present if widget plugin is disabled
         }
     }
+
+    @ReactMethod
+    fun isReelsAccessibilityEnabled(promise: Promise) {
+        try {
+            val expected = ComponentName(reactContext, NirvanaReelsService::class.java)
+            val enabledServices = Settings.Secure.getString(
+                reactContext.contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ) ?: ""
+            val splitter = TextUtils.SimpleStringSplitter(':')
+            splitter.setString(enabledServices)
+            var found = false
+            while (splitter.hasNext()) {
+                val comp = ComponentName.unflattenFromString(splitter.next())
+                if (comp != null && comp == expected) {
+                    found = true
+                    break
+                }
+            }
+            promise.resolve(found)
+        } catch (_: Exception) {
+            promise.resolve(false)
+        }
+    }
+
+    @ReactMethod
+    fun openReelsAccessibilitySettings() {
+        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        reactContext.startActivity(intent)
+    }
 }
 `;
 }
+
+function getReelsServiceKt(pkg) {
+  return `package ${pkg}
+
+import android.accessibilityservice.AccessibilityService
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+
+class NirvanaReelsService : AccessibilityService() {
+
+    private var lastBackAt = 0L
+
+    private fun hasAnyViewId(root: AccessibilityNodeInfo, ids: List<String>): Boolean {
+        for (id in ids) {
+            val nodes = root.findAccessibilityNodeInfosByViewId(id)
+            if (!nodes.isNullOrEmpty()) {
+                return true
+            }
+        }
+        return false
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null) return
+        val pkgName = event.packageName?.toString() ?: return
+
+        if (pkgName != "com.instagram.android" && pkgName != "com.google.android.youtube") {
+            return
+        }
+
+        if (!NirvanaBlockerStore.isShortFormBlocked(this, pkgName)) {
+            return
+        }
+
+        if (NirvanaBlockerStore.isMiniSessionActive(this, pkgName)) {
+            return
+        }
+
+        val root = rootInActiveWindow ?: return
+
+        val isShortForm = when (pkgName) {
+            "com.instagram.android" -> hasAnyViewId(
+                root,
+                listOf(
+                    "com.instagram.android:id/clips_viewer_view_pager",
+                    "com.instagram.android:id/clips_video_container",
+                    "com.instagram.android:id/clips_viewer_root"
+                )
+            )
+            "com.google.android.youtube" -> hasAnyViewId(
+                root,
+                listOf(
+                    "com.google.android.youtube:id/reel_recycler",
+                    "com.google.android.youtube:id/reel_watch_fragment_root",
+                    "com.google.android.youtube:id/reel_player_page_container"
+                )
+            )
+            else -> false
+        }
+
+        if (isShortForm) {
+            val now = System.currentTimeMillis()
+            if (now - lastBackAt > 700L) {
+                lastBackAt = now
+                performGlobalAction(GLOBAL_ACTION_BACK)
+            }
+        }
+    }
+
+    override fun onInterrupt() {
+        // No-op
+    }
+}
+`;
+}
+
+const REELS_ACCESSIBILITY_XML = `<?xml version="1.0" encoding="utf-8"?>
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:packageNames="com.instagram.android,com.google.android.youtube"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault|flagReportViewIds"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/nirvana_reels_accessibility_description"
+    android:notificationTimeout="150" />
+`;
 
 function getBlockerPackageKt(pkg) {
   return `package ${pkg}
@@ -537,8 +724,52 @@ const withNirvanaBlocker = (config) => {
           ],
         });
       }
+
+      const hasReelsService = application.service.some(
+        (s) => s.$?.['android:name'] === '.NirvanaReelsService'
+      );
+      if (!hasReelsService) {
+        application.service.push({
+          $: {
+            'android:name': '.NirvanaReelsService',
+            'android:label': 'Nirvana Reels & Shorts Blocker',
+            'android:permission': 'android.permission.BIND_ACCESSIBILITY_SERVICE',
+            'android:exported': 'true',
+          },
+          'intent-filter': [
+            {
+              action: [
+                { $: { 'android:name': 'android.accessibilityservice.AccessibilityService' } },
+              ],
+            },
+          ],
+          'meta-data': [
+            {
+              $: {
+                'android:name': 'android.accessibilityservice',
+                'android:resource': '@xml/nirvana_reels_accessibility_config',
+              },
+            },
+          ],
+        });
+      }
     }
 
+    return cfg;
+  });
+
+  // 1b. Add Accessibility description string
+  config = withStringsXml(config, (cfg) => {
+    cfg.modResults.resources.string = cfg.modResults.resources.string || [];
+    const exists = cfg.modResults.resources.string.some(
+      (s) => s.$?.name === 'nirvana_reels_accessibility_description'
+    );
+    if (!exists) {
+      cfg.modResults.resources.string.push({
+        $: { name: 'nirvana_reels_accessibility_description' },
+        _: 'Scoped only to Instagram and YouTube to navigate back out of Reels and Shorts.',
+      });
+    }
     return cfg;
   });
 
@@ -562,9 +793,16 @@ const withNirvanaBlocker = (config) => {
       const projectRoot = cfg.modRequest.platformProjectRoot;
       const pkgPath = androidPackage.replace(/\./g, path.sep);
       const javaDir = path.join(projectRoot, 'app', 'src', 'main', 'java', pkgPath);
+      const xmlDir = path.join(projectRoot, 'app', 'src', 'main', 'res', 'xml');
 
       ensureDir(javaDir);
+      ensureDir(xmlDir);
 
+      fs.writeFileSync(
+        path.join(xmlDir, 'nirvana_reels_accessibility_config.xml'),
+        REELS_ACCESSIBILITY_XML,
+        'utf8'
+      );
       fs.writeFileSync(
         path.join(javaDir, 'NirvanaBlockerStore.kt'),
         getBlockerStoreKt(androidPackage),
@@ -573,6 +811,11 @@ const withNirvanaBlocker = (config) => {
       fs.writeFileSync(
         path.join(javaDir, 'NirvanaMonitorService.kt'),
         getMonitorServiceKt(androidPackage),
+        'utf8'
+      );
+      fs.writeFileSync(
+        path.join(javaDir, 'NirvanaReelsService.kt'),
+        getReelsServiceKt(androidPackage),
         'utf8'
       );
       fs.writeFileSync(

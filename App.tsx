@@ -88,7 +88,7 @@ export default function App() {
   const [gatekeeperOverlay, setGatekeeperOverlay] = useState<GatekeeperOverlayState>(null);
   const [activeMiniSession, setActiveMiniSession] = useState<ActiveMiniSession | null>(null);
   const [focusTimer, setFocusTimer] = useState<FocusTimerState | null>(null);
-  const [quickLogHobbyId, setQuickLogHobbyId] = useState<string | null>(null);
+  const [quickLogTarget, setQuickLogTarget] = useState<{ hobbyId: string; dateKey?: string } | null>(null);
   const [isAddHobbyOpen, setIsAddHobbyOpen] = useState<boolean>(false);
   const [reelsFreeIgOpen, setReelsFreeIgOpen] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -96,6 +96,7 @@ export default function App() {
     supported: nativeBlocker.isSupported(),
     accessibilityEnabled: false,
     overlayEnabled: false,
+    reelsAccessibilityEnabled: false,
   });
 
   const todayKey = getTodayKey();
@@ -142,14 +143,18 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toastMessage]);
 
-  // Sync guarded Android packages to native UsageStats monitor (skip whole-app lock when Instagram is in reels_only mode)
+  // Sync guarded Android packages to native UsageStats monitor (skip whole-app lock when IG/YT is in reels_only mode)
   useEffect(() => {
     if (!nativeBlocker.isSupported()) return;
     const pkgs = guardedApps
       .filter((a) => {
         if (!a.isGuarded) return false;
-        const isInsta = a.id === 'instagram' || a.packageName === 'com.instagram.android';
-        if (isInsta && a.instagramBlockScope === 'reels_only') return false;
+        const isInstaOrYt =
+          a.id === 'instagram' ||
+          a.packageName === 'com.instagram.android' ||
+          a.id === 'youtube' ||
+          a.packageName === 'com.google.android.youtube';
+        if (isInstaOrYt && a.instagramBlockScope === 'reels_only') return false;
         return true;
       })
       .map((a) => a.packageName || APP_PACKAGE_MAP[a.id])
@@ -165,7 +170,22 @@ export default function App() {
       }
     }
     nativeBlocker.syncPackageScopes(scopes);
-  }, [guardedApps]);
+
+    const remMap: Record<string, number> = {};
+    for (const pkg of pkgs) {
+      const appObj = guardedApps.find(
+        (a) => (a.packageName || APP_PACKAGE_MAP[a.id]) === pkg
+      );
+      if (appObj) {
+        const availMins =
+          accessMode === 'earned_access'
+            ? acquiredBankMins
+            : Math.max(0, appObj.dailyCapMins - appObj.usedTodayMins);
+        remMap[pkg] = availMins * 60;
+      }
+    }
+    nativeBlocker.syncRemainingSeconds(remMap);
+  }, [guardedApps, accessMode, acquiredBankMins]);
 
   // Sync hobby streaks to native Android Home Screen Widget
   useEffect(() => {
@@ -194,12 +214,42 @@ export default function App() {
       const status = await nativeBlocker.getPermissionStatus();
       setNativeStatus(status);
 
+      const recorded = await nativeBlocker.consumeRecordedUsage();
+      const recordedEntries = Object.entries(recorded).filter(([, secs]) => secs >= 60);
+      if (recordedEntries.length > 0) {
+        for (const [pkg, secs] of recordedEntries) {
+          const mins = Math.floor(secs / 60);
+          const matched =
+            guardedApps.find(
+              (a) => a.isGuarded && (a.packageName || APP_PACKAGE_MAP[a.id]) === pkg
+            ) ||
+            guardedApps.find((a) => (a.packageName || APP_PACKAGE_MAP[a.id]) === pkg);
+          if (matched && mins > 0) {
+            setGuardedApps((prev) =>
+              prev.map((a) =>
+                a.id === matched.id ? { ...a, usedTodayMins: a.usedTodayMins + mins } : a
+              )
+            );
+            if (accessMode === 'earned_access') {
+              setAcquiredBankMins((prev) => Math.max(0, prev - mins));
+            }
+            if (authToken) {
+              api.consumeGuardedApp(authToken, matched.id, todayKey, mins).catch(() => {});
+            }
+          }
+        }
+      }
+
       const pending = await nativeBlocker.consumePendingEvent();
       if (!pending) return;
 
-      const matchedApp = guardedApps.find(
-        (a) => (a.packageName || APP_PACKAGE_MAP[a.id]) === pending.packageName
-      );
+      const matchedApp =
+        guardedApps.find(
+          (a) => a.isGuarded && (a.packageName || APP_PACKAGE_MAP[a.id]) === pending.packageName
+        ) ||
+        guardedApps.find(
+          (a) => (a.packageName || APP_PACKAGE_MAP[a.id]) === pending.packageName
+        );
       const appId = matchedApp?.id || findAppIdByPackage(pending.packageName);
       if (!appId) return;
 
@@ -212,18 +262,16 @@ export default function App() {
             totalSeconds: breathDurationSecs,
           });
         } else {
-          const available = getAvailableMinsForApp(appId);
           setGatekeeperOverlay({
-            stage: available > 0 ? 'decision' : 'lockout',
+            stage: 'lockout',
             appId,
           });
         }
       } else if (pending.type === 'expired') {
         setActiveMiniSession(null);
         setGatekeeperOverlay({
-          stage: 'expired',
+          stage: 'lockout',
           appId,
-          minutesSpent: activeMiniSession?.durationMins ?? 5,
         });
       }
     };
@@ -296,37 +344,56 @@ export default function App() {
     return Math.max(0, app.dailyCapMins - app.usedTodayMins);
   };
 
-  const logHobbyMinutes = (hobbyId: string, minutes: number) => {
-    if (minutes <= 0) return;
+  const logHobbyMinutes = (
+    hobbyId: string,
+    minutes: number,
+    mode: 'add' | 'set' = 'add',
+    targetDateKey: string = todayKey
+  ) => {
+    if (mode === 'add' && minutes <= 0) return;
     const hobby = hobbies.find((h) => h.id === hobbyId);
+    const currentDay = hobby?.activity[targetDateKey] ?? 0;
+    const nextDay = mode === 'set' ? Math.max(0, minutes) : currentDay + minutes;
+    const delta = nextDay - currentDay;
 
     setHobbies((prev) =>
       prev.map((h) => {
         if (h.id !== hobbyId) return h;
-        const currentToday = h.activity[todayKey] ?? 0;
-        return {
-          ...h,
-          activity: {
-            ...h.activity,
-            [todayKey]: currentToday + minutes,
-          },
-        };
+        const nextActivity = { ...h.activity };
+        if (nextDay <= 0) {
+          delete nextActivity[targetDateKey];
+        } else {
+          nextActivity[targetDateKey] = nextDay;
+        }
+        return { ...h, activity: nextActivity };
       })
     );
 
-    const earned = Math.floor(minutes / conversionRatio);
-    setAcquiredBankMins((prev) => prev + earned);
+    const earned =
+      delta >= 0
+        ? Math.floor(delta / conversionRatio)
+        : -Math.ceil(Math.abs(delta) / conversionRatio);
+    setAcquiredBankMins((prev) => Math.max(0, prev + earned));
 
     if (hobby) {
-      setToastMessage(
-        earned > 0
-          ? `Logged ${minutes}m ${hobby.name} • +${earned}m Time Bank`
-          : `Logged ${minutes}m ${hobby.name}`
-      );
+      const label = targetDateKey === todayKey ? 'today' : targetDateKey;
+      if (mode === 'set') {
+        setToastMessage(
+          nextDay === 0
+            ? `Cleared ${hobby.name} log (${label})`
+            : `Updated ${hobby.name} (${label}) to ${nextDay}m`
+        );
+      } else {
+        setToastMessage(
+          earned > 0
+            ? `Logged ${minutes}m ${hobby.name} • +${earned}m Time Bank`
+            : `Logged ${minutes}m ${hobby.name}`
+        );
+      }
     }
 
     if (authToken) {
-      api.logHobby(authToken, hobbyId, todayKey, minutes).catch(() => {
+      api.logHobby(authToken, hobbyId, targetDateKey, minutes, mode).catch(() => {
         setToastMessage('Saved locally (server unreachable)');
       });
     }
@@ -408,6 +475,11 @@ export default function App() {
       setToastMessage(`${app.name} is unguarded — launched freely`);
       return;
     }
+    const available = getAvailableMinsForApp(appId);
+    if (available <= 0) {
+      setGatekeeperOverlay({ stage: 'lockout', appId });
+      return;
+    }
     if (breathPauseEnabled) {
       setGatekeeperOverlay({
         stage: 'breathing',
@@ -416,11 +488,7 @@ export default function App() {
         totalSeconds: breathDurationSecs,
       });
     } else {
-      const available = getAvailableMinsForApp(appId);
-      setGatekeeperOverlay({
-        stage: available > 0 ? 'decision' : 'lockout',
-        appId,
-      });
+      setToastMessage(`${app.name} has ${available}m left today — hard-locks at 0m`);
     }
   };
 
@@ -610,8 +678,8 @@ export default function App() {
     ? hobbies.find((h) => h.id === focusTimer.hobbyId)
     : undefined;
 
-  const quickLogHobby = quickLogHobbyId
-    ? hobbies.find((h) => h.id === quickLogHobbyId)
+  const quickLogHobby = quickLogTarget
+    ? hobbies.find((h) => h.id === quickLogTarget.hobbyId)
     : undefined;
 
   return (
@@ -654,7 +722,7 @@ export default function App() {
             todayCreationMins={todayCreationMins}
             todayConsumptionMins={todayConsumptionMins}
             onStartTimer={handleStartFocusTimer}
-            onQuickLog={(id) => setQuickLogHobbyId(id)}
+            onQuickLog={(id, dk) => setQuickLogTarget({ hobbyId: id, dateKey: dk })}
             onGoToGuard={() => setActiveTab('guard')}
           />
         )}
@@ -663,7 +731,7 @@ export default function App() {
           <StudioTab
             hobbies={activeHobbies}
             onStartTimer={handleStartFocusTimer}
-            onQuickLog={(id) => setQuickLogHobbyId(id)}
+            onQuickLog={(id, dk) => setQuickLogTarget({ hobbyId: id, dateKey: dk })}
             onOpenAddHobby={() => setIsAddHobbyOpen(true)}
             onDeleteHobby={handleDeleteHobby}
           />
@@ -721,6 +789,7 @@ export default function App() {
             nativeStatus={nativeStatus}
             onOpenAccessibility={() => nativeBlocker.openAccessibilitySettings()}
             onOpenOverlay={() => nativeBlocker.openOverlaySettings()}
+            onOpenReelsAccessibility={() => nativeBlocker.openReelsAccessibilitySettings()}
             onOpenReelsFreeInstagram={() => setReelsFreeIgOpen(true)}
           />
         )}
@@ -789,7 +858,7 @@ export default function App() {
         onRedirectToTimer={handleStartFocusTimer}
         onRedirectToQuickLog={(hobbyId) => {
           setGatekeeperOverlay(null);
-          setQuickLogHobbyId(hobbyId);
+          setQuickLogTarget({ hobbyId });
         }}
         onFastForwardMiniSession={handleFastForwardMiniSession}
         onReCheckIn={handleCheckIn}
@@ -819,13 +888,14 @@ export default function App() {
 
       <QuickLogModal
         hobby={quickLogHobby}
+        initialDateKey={quickLogTarget?.dateKey}
         accessMode={accessMode}
         conversionRatio={conversionRatio}
-        onLog={(hobbyId, mins) => {
-          logHobbyMinutes(hobbyId, mins);
-          setQuickLogHobbyId(null);
+        onLog={(hobbyId, mins, mode, dk) => {
+          logHobbyMinutes(hobbyId, mins, mode, dk);
+          setQuickLogTarget(null);
         }}
-        onClose={() => setQuickLogHobbyId(null)}
+        onClose={() => setQuickLogTarget(null)}
       />
 
       <AddHobbyModal

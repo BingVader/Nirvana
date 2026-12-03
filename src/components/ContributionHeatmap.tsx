@@ -10,6 +10,7 @@ interface ContributionHeatmapProps {
   highlightTodayEmpty?: boolean;
   label?: string;
   colorKey?: string;
+  onEditDate?: (dateKey: string) => void;
 }
 
 function getCellColor(minutes: number, shades: [string, string, string, string]): string {
@@ -26,6 +27,7 @@ export const ContributionHeatmap: React.FC<ContributionHeatmapProps> = ({
   highlightTodayEmpty = false,
   label,
   colorKey,
+  onEditDate,
 }) => {
   const theme = getHobbyTheme(colorKey);
   const grid = useMemo(() => buildHeatmapGrid(weeks), [weeks]);
@@ -38,7 +40,9 @@ export const ContributionHeatmap: React.FC<ContributionHeatmapProps> = ({
         <View style={styles.headerRow}>
           <Text style={styles.label}>{label ?? 'Activity'}</Text>
           {selectedCell && (
-            <View
+            <Pressable
+              disabled={!onEditDate}
+              onPress={() => onEditDate?.(selectedCell.dateKey)}
               style={[
                 styles.tooltipPill,
                 { backgroundColor: theme.bg, borderColor: theme.border },
@@ -48,9 +52,9 @@ export const ContributionHeatmap: React.FC<ContributionHeatmapProps> = ({
                 {selectedCell.dateKey === todayKey
                   ? 'Today'
                   : formatReadableDate(selectedCell.dateKey)}{' '}
-                • {selectedCell.mins}m
+                • {selectedCell.mins}m{onEditDate ? '  ✎ Edit' : ''}
               </Text>
-            </View>
+            </Pressable>
           )}
         </View>
       )}

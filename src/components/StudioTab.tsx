@@ -16,7 +16,7 @@ import { HobbyMilestoneProgress } from './HobbyMilestoneProgress';
 interface StudioTabProps {
   hobbies: Hobby[];
   onStartTimer: (hobbyId: string) => void;
-  onQuickLog: (hobbyId: string) => void;
+  onQuickLog: (hobbyId: string, dateKey?: string) => void;
   onOpenAddHobby: () => void;
   onDeleteHobby: (hobbyId: string, keepData: boolean) => void;
 }
@@ -123,6 +123,7 @@ export const StudioTab: React.FC<StudioTabProps> = ({
                 highlightTodayEmpty={todayMins === 0}
                 label="14-Week Consistency"
                 colorKey={hobby.color}
+                onEditDate={(dk) => onQuickLog(hobby.id, dk)}
               />
             </View>
 

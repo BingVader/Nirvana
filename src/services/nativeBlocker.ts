@@ -12,12 +12,16 @@ interface NirvanaBlockerNative {
   openOverlaySettings(): void;
   syncGuardedPackages(packages: string[]): void;
   syncPackageScopes(scopesJson: string): void;
+  syncRemainingSeconds?(mapJson: string): void;
+  consumeRecordedUsage?(): Promise<string>;
   startMiniSession(packageName: string, durationSeconds: number): void;
   clearMiniSession(packageName: string): void;
   goHome(): void;
   openApp(packageName: string): Promise<boolean>;
   consumePendingEvent(): Promise<NativePendingEvent | null>;
   updateStreakWidget?(payloadJson: string): void;
+  isReelsAccessibilityEnabled?(): Promise<boolean>;
+  openReelsAccessibilitySettings?(): void;
 }
 
 const NativeBlocker: NirvanaBlockerNative | undefined =
@@ -44,15 +48,24 @@ export const nativeBlocker = {
     supported: boolean;
     accessibilityEnabled: boolean;
     overlayEnabled: boolean;
+    reelsAccessibilityEnabled: boolean;
   }> {
     if (!NativeBlocker) {
-      return { supported: false, accessibilityEnabled: false, overlayEnabled: false };
+      return {
+        supported: false,
+        accessibilityEnabled: false,
+        overlayEnabled: false,
+        reelsAccessibilityEnabled: false,
+      };
     }
-    const [accessibilityEnabled, overlayEnabled] = await Promise.all([
+    const [accessibilityEnabled, overlayEnabled, reelsAccessibilityEnabled] = await Promise.all([
       NativeBlocker.isAccessibilityEnabled(),
       NativeBlocker.canDrawOverlays(),
+      NativeBlocker.isReelsAccessibilityEnabled
+        ? NativeBlocker.isReelsAccessibilityEnabled()
+        : Promise.resolve(false),
     ]);
-    return { supported: true, accessibilityEnabled, overlayEnabled };
+    return { supported: true, accessibilityEnabled, overlayEnabled, reelsAccessibilityEnabled };
   },
 
   openAccessibilitySettings(): void {
@@ -63,12 +76,30 @@ export const nativeBlocker = {
     NativeBlocker?.openOverlaySettings();
   },
 
+  openReelsAccessibilitySettings(): void {
+    NativeBlocker?.openReelsAccessibilitySettings?.();
+  },
+
   syncGuardedPackages(packages: string[]): void {
     NativeBlocker?.syncGuardedPackages(packages);
   },
 
   syncPackageScopes(scopes: Record<string, 'whole_app' | 'short_form_only'>): void {
     NativeBlocker?.syncPackageScopes(JSON.stringify(scopes));
+  },
+
+  syncRemainingSeconds(map: Record<string, number>): void {
+    NativeBlocker?.syncRemainingSeconds?.(JSON.stringify(map));
+  },
+
+  async consumeRecordedUsage(): Promise<Record<string, number>> {
+    if (!NativeBlocker?.consumeRecordedUsage) return {};
+    try {
+      const raw = await NativeBlocker.consumeRecordedUsage();
+      return JSON.parse(raw || '{}');
+    } catch {
+      return {};
+    }
   },
 
   startMiniSession(packageName: string, durationSeconds: number): void {

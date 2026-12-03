@@ -155,7 +155,8 @@ export const api = {
     token: string,
     hobbyId: string,
     dateKey: string,
-    minutes: number
+    minutes: number,
+    mode: 'add' | 'set' = 'add'
   ): Promise<{
     hobbyId: string;
     dateKey: string;
@@ -167,7 +168,7 @@ export const api = {
       `/api/hobbies/${encodeURIComponent(hobbyId)}/log`,
       {
         method: 'POST',
-        body: JSON.stringify({ dateKey, minutes }),
+        body: JSON.stringify({ dateKey, minutes, mode }),
       },
       token
     );
