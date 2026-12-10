@@ -59,6 +59,8 @@ export interface FocusTimerState {
   mode: 'stopwatch' | 'pomodoro';
   targetMins: number;
   elapsedSeconds: number;
+  accumulatedSeconds: number;
+  startedAtMs: number | null;
   isRunning: boolean;
 }
 

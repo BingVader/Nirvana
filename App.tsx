@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   AccessMode,
   ActiveMiniSession,
@@ -49,6 +50,13 @@ import { QuickLogModal } from './src/components/QuickLogModal';
 import { AddHobbyModal } from './src/components/AddHobbyModal';
 import { ReelsFreeInstagramModal } from './src/components/ReelsFreeInstagramModal';
 import { InstalledDeviceApp } from './src/services/installedApps';
+
+const FOCUS_TIMER_STORAGE_KEY = 'nirvana_active_focus_timer';
+
+function computeFocusElapsed(t: FocusTimerState): number {
+  if (!t.isRunning || !t.startedAtMs) return t.accumulatedSeconds;
+  return t.accumulatedSeconds + Math.max(0, Math.floor((Date.now() - t.startedAtMs) / 1000));
+}
 
 const TABS: {
   id: TabId;
@@ -113,10 +121,24 @@ export default function App() {
     setPastConsumption(data.pastConsumption);
   };
 
-  // Boot check for saved JWT
+  // Boot check for saved JWT & active Focus Timer
   useEffect(() => {
     let mounted = true;
     (async () => {
+      try {
+        const savedTimerRaw = await AsyncStorage.getItem(FOCUS_TIMER_STORAGE_KEY);
+        if (savedTimerRaw && mounted) {
+          const parsed = JSON.parse(savedTimerRaw) as FocusTimerState;
+          if (parsed && parsed.hobbyId) {
+            setFocusTimer({
+              ...parsed,
+              elapsedSeconds: computeFocusElapsed(parsed),
+            });
+          }
+        }
+      } catch {
+        // Ignore corrupt timer cache
+      }
       try {
         const saved = await getStoredToken();
         if (saved) {
@@ -457,16 +479,47 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [activeMiniSession]);
 
-  // Focus timer tick
+  // Persist Focus Timer state so it survives backgrounding, sleep, or OS kill
+  useEffect(() => {
+    if (!focusTimer) {
+      AsyncStorage.removeItem(FOCUS_TIMER_STORAGE_KEY).catch(() => {});
+      return;
+    }
+    AsyncStorage.setItem(FOCUS_TIMER_STORAGE_KEY, JSON.stringify(focusTimer)).catch(() => {});
+  }, [
+    focusTimer?.hobbyId,
+    focusTimer?.mode,
+    focusTimer?.isRunning,
+    focusTimer?.accumulatedSeconds,
+    focusTimer?.startedAtMs,
+  ]);
+
+  // Focus timer tick (wall-clock based + immediate sync on wake/foreground)
   useEffect(() => {
     if (!focusTimer || !focusTimer.isRunning) return;
-    const timer = setInterval(() => {
-      setFocusTimer((prev) =>
-        prev && prev.isRunning ? { ...prev, elapsedSeconds: prev.elapsedSeconds + 1 } : prev
-      );
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [focusTimer?.isRunning]);
+
+    const syncElapsed = () => {
+      setFocusTimer((prev) => {
+        if (!prev || !prev.isRunning) return prev;
+        const nextElapsed = computeFocusElapsed(prev);
+        return nextElapsed === prev.elapsedSeconds
+          ? prev
+          : { ...prev, elapsedSeconds: nextElapsed };
+      });
+    };
+
+    syncElapsed();
+    const timer = setInterval(syncElapsed, 500);
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        syncElapsed();
+      }
+    });
+    return () => {
+      clearInterval(timer);
+      sub.remove();
+    };
+  }, [focusTimer?.isRunning, focusTimer?.startedAtMs, focusTimer?.accumulatedSeconds]);
 
   const handleCheckIn = (appId: string) => {
     const app = guardedApps.find((a) => a.id === appId);
@@ -552,13 +605,16 @@ export default function App() {
       mode: 'stopwatch',
       targetMins: 25,
       elapsedSeconds: 0,
+      accumulatedSeconds: 0,
+      startedAtMs: Date.now(),
       isRunning: true,
     });
   };
 
   const handleCompleteFocusTimer = () => {
     if (!focusTimer) return;
-    const mins = Math.max(1, Math.round(focusTimer.elapsedSeconds / 60));
+    const totalSecs = computeFocusElapsed(focusTimer);
+    const mins = Math.max(1, Math.round(totalSecs / 60));
     logHobbyMinutes(focusTimer.hobbyId, mins);
     setFocusTimer(null);
   };
@@ -870,17 +926,35 @@ export default function App() {
         accessMode={accessMode}
         conversionRatio={conversionRatio}
         onToggleRun={() =>
-          setFocusTimer((prev) =>
-            prev ? { ...prev, isRunning: !prev.isRunning } : null
-          )
+          setFocusTimer((prev) => {
+            if (!prev) return null;
+            if (prev.isRunning) {
+              const acc = computeFocusElapsed(prev);
+              return {
+                ...prev,
+                isRunning: false,
+                accumulatedSeconds: acc,
+                elapsedSeconds: acc,
+                startedAtMs: null,
+              };
+            }
+            return {
+              ...prev,
+              isRunning: true,
+              startedAtMs: Date.now(),
+            };
+          })
         }
         onSwitchMode={(mode) =>
           setFocusTimer((prev) => (prev ? { ...prev, mode } : null))
         }
         onFastForward5m={() =>
-          setFocusTimer((prev) =>
-            prev ? { ...prev, elapsedSeconds: prev.elapsedSeconds + 600 } : null
-          )
+          setFocusTimer((prev) => {
+            if (!prev) return null;
+            const nextAcc = prev.accumulatedSeconds + 600;
+            const updated = { ...prev, accumulatedSeconds: nextAcc };
+            return { ...updated, elapsedSeconds: computeFocusElapsed(updated) };
+          })
         }
         onCompleteSession={handleCompleteFocusTimer}
         onClose={() => setFocusTimer(null)}
